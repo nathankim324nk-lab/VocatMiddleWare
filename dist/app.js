@@ -8,7 +8,7 @@ function tell(s){$('status').textContent=s;}
 function config(){return {clientId:$('client-id').value.trim(),apiKey:$('api-key').value.trim(),appId:$('app-id').value.trim(),account:$('account').value.trim().toLowerCase()};}
 try{const c=JSON.parse(localStorage.getItem(CONFIG)||'{}');for(const [id,key] of [['client-id','clientId'],['api-key','apiKey'],['app-id','appId'],['account','account']])$(id).value=c[key]||'';}catch{}
 function signedIn(){return !!token&&Date.now()<expires;}
-function controls(){for(const b of document.querySelectorAll('button'))b.disabled=busy;$('submit').disabled=busy||!model;$('book').disabled=busy||!model;$('export').disabled=busy||!model;$('legacy').disabled=busy||!model;$('folder').disabled=busy||!signedIn();$('drive-open').disabled=busy||!signedIn()||!folder;$('upload').disabled=busy||!signedIn()||!source||source.email!==email||!dirty;$('logout').disabled=busy||!token;$('undo-delete').disabled=busy||!lastDeleted;$('badge').textContent=model?(dirty?'미저장 변경 있음':'DB 불러옴'):'DB를 불러오세요';}
+function controls(){for(const b of document.querySelectorAll('button'))b.disabled=busy;$('submit').disabled=busy||!model;$('book').disabled=busy||!model;$('export').disabled=busy||!model;$('legacy').disabled=busy||!model;$('exam-open').disabled=busy||!model;$('folder').disabled=busy||!signedIn();$('drive-open').disabled=busy||!signedIn()||!folder;$('upload').disabled=busy||!signedIn()||!source||source.email!==email||!dirty;$('logout').disabled=busy||!token;$('undo-delete').disabled=busy||!lastDeleted;$('badge').textContent=model?(dirty?'미저장 변경 있음':'DB 불러옴'):'DB를 불러오세요';}
 async function run(fn){if(busy)return;busy=true;controls();try{await fn();}catch(e){tell(e.message||'작업에 실패했습니다.');}finally{busy=false;controls();}}
 function reset(){editing=null;$('form').reset();$('form-title').textContent='새 단어 기록';$('submit').textContent='＋ 단어 추가';$('cancel').hidden=true;}
 function cell(cls,text){const x=document.createElement('div');x.className=cls;x.textContent=text;return x;}
@@ -34,4 +34,59 @@ $('drive-open').onclick=()=>run(async()=>{if(!replaceAllowed())return;const chos
 async function sha(bytes){return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),x=>x.toString(16).padStart(2,'0')).join('');}
 $('upload').onclick=()=>run(async()=>{if(!source||source.email!==email)throw Error('DB를 불러온 계정으로 로그인하세요.');if(!confirm('현재 Drive DB를 백업한 다음 편집한 DB로 교체합니다. 모바일에서 업로드 중인 작업이 없는지 확인하세요. 계속할까요?'))return;const bytes=model.export();const current=await meta(source.id);if(current.version!==source.version||current.md5Checksum!==source.md5Checksum)throw Error('Drive 원본이 변경됐습니다. .db를 다운로드하여 편집본을 보관한 뒤 최신 DB를 다시 불러오세요.');if(!current.capabilities?.canEdit)throw Error('이 파일에 쓰기 권한이 없습니다.');const backup=await (await api('drive/v3/files/'+encodeURIComponent(source.id)+'/copy?fields=id,name,md5Checksum',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:dbName+'.backup-'+new Date().toISOString().replace(/[:.]/g,'-')+'.bak',parents:[source.folderId]})})).json();if(backup.md5Checksum!==source.md5Checksum)throw Error('백업 내용이 원본과 다릅니다. 원본 파일은 교체하지 않았습니다.');const check=await meta(source.id);if(check.version!==source.version)throw Error('백업 중 원본이 변경됐습니다. 업로드를 중단했습니다. 최신 DB를 다시 불러오세요.');const fileId=source.id;try{await api('upload/drive/v3/files/'+encodeURIComponent(fileId)+'?uploadType=media',{method:'PATCH',headers:{'Content-Type':'application/vnd.sqlite3'},body:new Blob([bytes])});const uploaded=new Uint8Array(await (await api('drive/v3/files/'+encodeURIComponent(fileId)+'?alt=media')).arrayBuffer());if(await sha(bytes)!==await sha(uploaded))throw Error('업로드 후 내용이 일치하지 않습니다. 자동 백업과 로컬 다운로드 파일을 확인하세요.');const fresh=await meta(fileId);source={...fresh,folderId:source.folderId,email};dirty=false;tell('Drive 업로드와 내용 검증이 완료됐습니다. 백업: '+backup.name+' / 이제 voCat에서 다운로드하세요.');}catch(e){source=null;throw Error(e.message+' 재시도 전에 Drive DB를 다시 불러오세요. 원본 백업: '+backup.name);}});
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
+/* Exam UI. It uses a snapshot of the selected book and never mutates model or dirty. */
+let examRows=[],examSession=null;
+function examScreen(screen){for(const id of ['setup','question','result'])$('exam-'+id).hidden=id!==screen;}
+function examSetup(){
+ examSession=null;examRows=model.quizWords($('book').value);
+ const available=VocatExam.counts(examRows),select=$('exam-mode');
+ select.replaceChildren();
+ for(const mode of VocatExam.MODES){const option=document.createElement('option');option.value=mode.value;option.textContent=mode.label+' ('+available[mode.value]+'개)';option.disabled=available[mode.value]===0;select.append(option);}
+ select.value='all';
+ $('exam-source').textContent=$('book').selectedOptions[0]?.textContent||'현재 단어장';
+ $('exam-start').disabled=available.all===0;
+ examScreen('setup');
+}
+function examBegin(rows,mode){examSession=new VocatExam.Session(rows,mode);if(!examSession.questions.length){examSetup();return;}examScreen('question');examQuestion();}
+function examQuestion(){
+ const q=examSession.current;if(!q){examResult();return;}
+ $('exam-position').textContent=(examSession.index+1)+' / '+examSession.questions.length;
+ $('exam-correct').textContent='정답 '+examSession.correctCount+'개';
+ $('exam-progress').max=examSession.questions.length;$('exam-progress').value=examSession.index;
+ $('exam-meaning').textContent=q.meaning;
+ const input=$('exam-answer');input.value='';input.disabled=false;
+ $('exam-check').hidden=false;$('exam-check').disabled=false;$('exam-skip').hidden=false;$('exam-skip').disabled=false;$('exam-next').hidden=true;$('exam-feedback').hidden=true;
+ input.focus();
+}
+function examAnswer(skip=false){if(!examSession||examSession.done)return;
+ const input=$('exam-answer'),result=examSession.answer(input.value,skip);
+ if(!result){if(!examSession.answered)input.focus();return;}
+ input.disabled=true;$('exam-check').hidden=true;$('exam-skip').hidden=true;
+ const feedback=$('exam-feedback');feedback.dataset.correct=String(result.correct);
+ feedback.textContent=result.correct?'정답입니다.':(result.skipped?'건너뛰었습니다.':'오답입니다.')+'\n정답: '+result.question.word;
+ feedback.hidden=false;$('exam-correct').textContent='정답 '+examSession.correctCount+'개';
+ $('exam-progress').value=examSession.index+1;
+ $('exam-next').textContent=examSession.index+1===examSession.questions.length?'결과 보기':'다음';
+ $('exam-next').hidden=false;$('exam-next').disabled=false;$('exam-next').focus();
+}
+function examResult(){
+ examScreen('result');
+ const total=examSession.questions.length,correct=examSession.correctCount,wrong=examSession.wrong;
+ $('exam-result-caption').textContent=total+'문제 중 '+correct+'개 정답';
+ $('exam-score').textContent=Math.round(correct/total*100)+'%';
+ const list=$('exam-review');list.replaceChildren();
+ for(const r of wrong){const row=cell('exam-review-item',''),left=cell('',''),right=cell('','');const word=document.createElement('strong');word.textContent=r.question.word;left.append(word,cell('muted',r.question.meaning));right.append(cell('muted','입력한 답'),cell('',r.skipped?'(건너뜀)':r.input));row.append(left,right);list.append(row);}
+ $('exam-review-wrap').hidden=wrong.length===0;$('exam-retry').hidden=wrong.length===0;$('exam-restart').focus();
+}
+$('exam-open').onclick=()=>{if(!model||busy)return;try{examSetup();$('exam-dialog').showModal();$('exam-mode').focus();}catch(e){tell(e.message||'시험을 시작할 수 없습니다.');}};
+$('exam-mode').onchange=()=>{$('exam-start').disabled=!VocatExam.select(examRows,$('exam-mode').value).length;};
+$('exam-start').onclick=()=>examBegin(examRows,$('exam-mode').value);
+$('exam-form').onsubmit=e=>{e.preventDefault();examAnswer();};
+$('exam-skip').onclick=()=>examAnswer(true);
+$('exam-next').onclick=()=>{if(examSession?.next())examQuestion();};
+$('exam-restart').onclick=()=>{examSetup();$('exam-mode').focus();};
+$('exam-retry').onclick=()=>{if(examSession?.wrong.length)examBegin(examSession.wrong.map(r=>r.question),'all');};
+$('exam-close').onclick=()=>$('exam-dialog').close();
+$('exam-dialog').addEventListener('close',()=>{examRows=[];examSession=null;$('exam-open').focus();});
+
 render();

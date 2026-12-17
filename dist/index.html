@@ -97,6 +97,37 @@ footer{border-top:1px solid var(--line);margin-top:30px;padding-top:15px;font-si
 @media(max-width:900px){.layout{grid-template-columns:minmax(0,1fr) 290px;gap:16px}.panel{padding:17px}.list-head,.row{gap:9px;padding-inline:9px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 86px}}
 @media(max-width:760px){nav{padding:15px 18px}main{padding:25px 16px 32px}h1{font-size:26px}.brand-label{display:none}.layout{grid-template-columns:minmax(0,1fr);grid-template-areas:"editor" "words";gap:18px}.connection-status,.settings .grid{grid-template-columns:1fr}.connection-status{gap:10px}.connection-actions{gap:6px}.connection-actions .ghost{min-height:40px}.panel{padding:15px}.note{margin-bottom:0}.empty{min-height:190px}.toolbar{align-items:flex-start}.toolbar .actions{gap:5px}.toolbar .ghost{font-size:12px;padding:8px 10px}.list-head,.row{padding-inline:7px;gap:8px;grid-template-columns:minmax(0,1fr) minmax(0,1fr) 77px}.row-actions{gap:2px}.icon{padding-inline:5px}.badge{font-size:11px;padding:6px 0}.connect{margin-bottom:18px}footer{margin-top:24px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+/* Read-only exam */
+#exam-open{background:var(--accent);border-color:var(--accent);color:#fff}
+#exam-open:enabled:hover{background:var(--hover);border-color:var(--hover)}
+.exam-dialog{width:min(640px,calc(100% - 28px));max-height:calc(100% - 28px);padding:0;border:1px solid #d8d8d8;border-radius:12px;color:var(--ink);background:#fff;box-shadow:0 18px 60px #0002;overflow:auto}
+.exam-dialog::backdrop{background:#f4f4f4ed;backdrop-filter:blur(10px)}
+.exam-shell{padding:26px}
+.exam-header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:17px;border-bottom:1px solid var(--line);margin-bottom:21px}
+.exam-header h2{margin:0;font-size:20px;font-weight:750;letter-spacing:-.65px}
+.exam-header .ghost{min-height:34px}
+.exam-source{color:var(--muted);margin:0 0 17px;overflow-wrap:anywhere}
+.exam-mode-label{margin-top:0}
+.exam-dialog .primary{margin-top:18px}
+.exam-progress-row{display:flex;justify-content:space-between;align-items:center;gap:12px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+#exam-progress{width:100%;height:5px;display:block;margin:9px 0 24px;accent-color:#202020;border:none;border-radius:10px;overflow:hidden;background:#eee}
+#exam-progress::-webkit-progress-bar{background:#eee}
+#exam-progress::-webkit-progress-value{background:#202020}
+.exam-prompt{margin-bottom:18px;padding:24px 17px;border:1px solid var(--line);border-radius:8px;background:#fafafa}
+.exam-prompt .muted{margin:0 0 8px}
+.exam-prompt h3{font-size:clamp(22px,4vw,30px);font-weight:720;letter-spacing:-.8px;line-height:1.4;margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.exam-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;margin-top:15px}
+.exam-actions .primary{width:auto;margin:0;min-width:112px;min-height:38px}
+.exam-feedback{margin:15px 0 0;border-left:3px solid #202020;padding:9px 12px;background:#f6f6f6;line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere}
+.exam-feedback[data-correct="true"]{border-color:#32734b;background:#f3f8f5;color:#245c3d}
+.exam-feedback[data-correct="false"]{border-color:#ac4239;background:#fff6f5;color:#8c302a}
+.exam-score{margin:4px 0 18px;font-size:42px;font-weight:750;letter-spacing:-1.8px;font-variant-numeric:tabular-nums}
+.exam-review{max-height:250px;overflow:auto;border-top:1px solid var(--line)}
+.exam-review-item{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px;padding:12px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere;white-space:pre-wrap}
+.exam-review-item strong{display:block;margin-bottom:5px}
+.exam-review-item .muted{margin:0}
+@media(max-width:560px){.exam-shell{padding:19px}.exam-prompt{padding:20px 14px}.exam-header{margin-bottom:17px}.exam-score{font-size:34px}.exam-actions .primary{min-width:100px}}
 </style>
 </head>
 <body>
@@ -104,6 +135,26 @@ footer{border-top:1px solid var(--line);margin-top:30px;padding-top:15px;font-si
 <main><div class="page-heading"><h1>내 단어장</h1><p class="intro">voCat 단어를 편집하고 로컬 파일 또는 Google Drive에 저장하세요.</p></div>
 <section class="panel connect" aria-label="데이터 연결"><div class="connection-header"><h2>데이터 연결</h2></div><div class="connection-actions"><button class="ghost accent" id="local-open">로컬 .db 불러오기</button><button class="ghost" id="login">Google 로그인</button><button class="ghost" id="folder" disabled>vocat 폴더 선택</button><button class="ghost" id="drive-open" disabled>Drive DB 불러오기</button><button class="ghost" id="upload" disabled>Drive에 업로드</button><button class="ghost" id="logout" disabled>연결 해제</button></div><div class="connection-status"><div><strong>Google 계정</strong><p class="muted" id="account-info">Google 계정이 연결되지 않았습니다.</p></div><div><strong>현재 파일</strong><p class="muted" id="db-info">DB가 열리지 않았습니다.</p></div></div><p class="muted warn">편집은 메모리에서 진행됩니다. 새로고침·종료 전에 .db를 다운로드하거나 업로드하세요. 모바일 업로드 → 여기서 불러오기·편집·업로드 → 모바일 다운로드 순서로 사용하세요.</p><details class="settings" id="settings"><summary>Google Drive 연결 설정</summary><p class="muted">Google Cloud에서 만든 웹 애플리케이션 정보를 입력하세요. Client Secret은 사용하지 않습니다. 로그인 후 vocat 폴더와 DB를 직접 선택합니다.</p><div class="grid"><div><label for="client-id">OAuth Client ID</label><input id="client-id" placeholder="…apps.googleusercontent.com" autocomplete="off"></div><div><label for="api-key">Picker API Key</label><input id="api-key" autocomplete="off" placeholder="웹사이트 제한을 설정한 키"></div><div><label for="app-id">Google Cloud 프로젝트 번호</label><input id="app-id" inputmode="numeric" placeholder="숫자로 된 프로젝트 번호"></div><div><label for="account">사용할 Google 이메일</label><input id="account" type="email" autocomplete="email" placeholder="Google 계정 이메일"></div></div><button class="ghost" id="save-settings">이 브라우저에 설정 저장</button><p class="muted">설정값만 이 브라우저에 저장합니다. 로그인 토큰과 DB는 저장하지 않습니다.</p></details></section>
 <div class="layout"><aside><section class="panel editor-panel"><h2 id="form-title">새 단어 기록</h2><p class="sub">기존 단어장과 학습 기록을 유지합니다.</p><label for="book">단어장</label><select id="book" disabled><option>먼저 DB를 불러오세요</option></select><form id="form"><label for="word">단어</label><input id="word" placeholder="예: opportunity" maxlength="200" required autocomplete="off"><label for="meaning">뜻</label><input id="meaning" placeholder="예: 기회" maxlength="2000" required autocomplete="off"><button class="primary" id="submit" disabled>＋ 단어 추가</button><button type="button" class="ghost cancel" id="cancel" hidden>수정 취소</button></form><div id="status" role="status" aria-live="polite"></div><button type="button" class="ghost cancel" id="undo-delete" hidden>마지막 삭제 취소</button></section><p class="muted note">.db 파일은 브라우저에서 처리합니다. 기존 ID와 예문·발음·퀴즈 기록은 유지하며, 새 단어에는 고유 ID를 생성합니다. 새로운 ID의 모바일 호환성은 복사본으로 먼저 확인하세요.</p></aside>
-<section class="panel words-panel" aria-label="단어 목록"><div class="toolbar"><h2>단어 목록 <span class="count" id="count">0</span></h2><div class="actions"><button class="ghost" id="legacy" disabled>이전 노트 가져오기</button><button class="ghost" id="export" disabled>.db 다운로드</button></div></div><input class="search" id="search" aria-label="단어와 뜻 검색" placeholder="단어 또는 뜻 검색…" type="search"><div class="list"><div class="list-head"><span>단어</span><span>뜻</span><span>관리</span></div><div id="rows"></div></div><div class="bottom"><span id="summary">총 0개 단어</span></div></section></div>
+<section class="panel words-panel" aria-label="단어 목록"><div class="toolbar"><h2>단어 목록 <span class="count" id="count">0</span></h2><div class="actions"><button class="ghost" id="exam-open" type="button" disabled>시험</button><button class="ghost" id="legacy" disabled>이전 노트 가져오기</button><button class="ghost" id="export" disabled>.db 다운로드</button></div></div><input class="search" id="search" aria-label="단어와 뜻 검색" placeholder="단어 또는 뜻 검색…" type="search"><div class="list"><div class="list-head"><span>단어</span><span>뜻</span><span>관리</span></div><div id="rows"></div></div><div class="bottom"><span id="summary">총 0개 단어</span></div></section></div>
 <footer><span>단어 노트 · voCat DB 편집기</span><span>Drive 업로드 전 원본을 자동 백업합니다.</span></footer><input id="file" type="file" accept=".db,.sqlite,.sqlite3" hidden></main>
-<script src="vendor/sql-wasm.js"></script><script src="db-core.js"></script><script src="https://accounts.google.com/gsi/client" async defer></script><script src="https://apis.google.com/js/api.js" async defer></script><script src="app.js"></script></body></html>
+<dialog class="exam-dialog" id="exam-dialog" aria-labelledby="exam-title"><div class="exam-shell">
+<div class="exam-header"><h2 id="exam-title">영어 단어 시험</h2><button type="button" class="ghost" id="exam-close">닫기</button></div>
+<section id="exam-setup">
+<p class="exam-source" id="exam-source"></p>
+<label for="exam-mode" class="exam-mode-label">출제 범위</label><select id="exam-mode"></select>
+<p class="muted">한글 뜻을 보고 영어 단어를 입력하세요. 선택한 범위의 단어가 무작위 순서로 출제되며, 시험 결과는 DB에 반영되지 않습니다.</p>
+<button type="button" class="primary" id="exam-start">시험 시작</button>
+</section>
+<section id="exam-question" hidden>
+<div class="exam-progress-row"><span id="exam-position"></span><span id="exam-correct"></span></div>
+<progress id="exam-progress" value="0" max="1" aria-label="시험 진행률"></progress>
+<div class="exam-prompt"><p class="muted">뜻</p><h3 id="exam-meaning"></h3></div>
+<form id="exam-form"><label for="exam-answer">영어 단어</label><input id="exam-answer" placeholder="정답 입력" autocomplete="off" autocapitalize="off" spellcheck="false" required maxlength="200"><div class="exam-actions"><button type="button" class="ghost" id="exam-skip">모르겠어요</button><button type="submit" class="primary" id="exam-check">채점</button><button type="button" class="primary" id="exam-next" hidden>다음</button></div></form>
+<p class="exam-feedback" id="exam-feedback" role="status" aria-live="polite" hidden></p>
+</section>
+<section id="exam-result" hidden>
+<p class="muted" id="exam-result-caption"></p><div class="exam-score" id="exam-score"></div>
+<div id="exam-review-wrap" hidden><h3>오답</h3><div class="exam-review" id="exam-review"></div></div>
+<div class="exam-actions"><button type="button" class="ghost" id="exam-restart">범위 다시 선택</button><button type="button" class="primary" id="exam-retry">오답 다시 시험</button></div>
+</section></div></dialog>
+<script src="vendor/sql-wasm.js"></script><script src="db-core.js"></script><script src="https://accounts.google.com/gsi/client" async defer></script><script src="https://apis.google.com/js/api.js" async defer></script><script src="exam-core.js"></script><script src="app.js"></script></body></html>
