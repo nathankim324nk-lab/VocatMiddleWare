@@ -1,0 +1,10 @@
+'use strict';
+const fs=require('node:fs');
+const path=require('node:path');
+const names={clientId:'VOCAT_GOOGLE_CLIENT_ID',apiKey:'VOCAT_GOOGLE_PICKER_API_KEY',appId:'VOCAT_GOOGLE_PROJECT_NUMBER'};
+const c=Object.fromEntries(Object.entries(names).map(([k,v])=>[k,(process.env[v]||'').trim()]));
+const count=Object.values(c).filter(Boolean).length;
+if(count!==0&&(count!==3||!c.clientId.endsWith('.apps.googleusercontent.com')||!/^\d+$/.test(c.appId)))throw Error('Google 공개 앱 설정 3개를 모두 올바르게 입력하세요.');
+const content='// Generated public browser configuration. Never include secrets.\nglobalThis.VOCAT_DRIVE_CONFIG = '+JSON.stringify(count?c:{})+';\n';
+fs.writeFileSync(path.join(__dirname,'../dist/drive-config.js'),content);
+console.log(count?'Google 공개 앱 설정 적용 완료':'Google 수동 설정 모드');

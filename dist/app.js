@@ -2,11 +2,14 @@
 const $=id=>document.getElementById(id);
 const SCOPE='https://www.googleapis.com/auth/drive.file';
 const CONFIG='vocat-drive-config-v1';
+const deployed=globalThis.VOCAT_DRIVE_CONFIG||{};
+const managed=typeof deployed.clientId==='string'&&deployed.clientId.endsWith('.apps.googleusercontent.com')&&typeof deployed.apiKey==='string'&&!!deployed.apiKey&&/^\d+$/.test(deployed.appId);
 let model=null,editing=null,dirty=false,busy=false,dbName='vocat.db',source=null,folder=null,token=null,expires=0,email='',lastDeleted=null;
 const sqlReady=initSqlJs({locateFile:f=>'vendor/'+f});sqlReady.catch(()=>tell('SQLite 엔진을 불러오지 못했습니다. vendor 폴더를 함께 배포했는지 확인하세요.'));
 function tell(s){$('status').textContent=s;}
 function config(){return {clientId:$('client-id').value.trim(),apiKey:$('api-key').value.trim(),appId:$('app-id').value.trim(),account:$('account').value.trim().toLowerCase()};}
 try{const c=JSON.parse(localStorage.getItem(CONFIG)||'{}');for(const [id,key] of [['client-id','clientId'],['api-key','apiKey'],['app-id','appId'],['account','account']])$(id).value=c[key]||'';}catch{}
+if(managed){for(const [id,key] of [['client-id','clientId'],['api-key','apiKey'],['app-id','appId']]){const input=$(id);input.value=deployed[key];input.readOnly=true;}$('settings-note').textContent='배포 설정이 적용되었습니다. Google 로그인만 하세요. 특정 계정만 사용하려면 이메일을 저장하세요.';}
 function signedIn(){return !!token&&Date.now()<expires;}
 function controls(){for(const b of document.querySelectorAll('button'))b.disabled=busy;$('submit').disabled=busy||!model;$('book').disabled=busy||!model;$('export').disabled=busy||!model;$('legacy').disabled=busy||!model;$('exam-open').disabled=busy||!model;$('folder').disabled=busy||!signedIn();$('drive-open').disabled=busy||!signedIn()||!folder;$('upload').disabled=busy||!signedIn()||!source||source.email!==email||!dirty;$('logout').disabled=busy||!token;$('undo-delete').disabled=busy||!lastDeleted;$('badge').textContent=model?(dirty?'미저장 변경 있음':'DB 불러옴'):'DB를 불러오세요';}
 async function run(fn){if(busy)return;busy=true;controls();try{await fn();}catch(e){tell(e.message||'작업에 실패했습니다.');}finally{busy=false;controls();}}
@@ -15,7 +18,7 @@ function cell(cls,text){const x=document.createElement('div');x.className=cls;x.
 function render(){const all=model?model.words($('book').value):[];const q=$('search').value.trim().toLocaleLowerCase();const list=all.filter(x=>(String(x.word||'')+' '+String(x.meaning||'')).toLocaleLowerCase().includes(q));$('count').textContent=all.length;$('summary').textContent=q?`${list.length}개 검색됨 / 전체 ${all.length}개`:`총 ${all.length}개 단어`;$('rows').replaceChildren();if(!list.length){const e=cell('empty','');e.append(cell('empty-symbol','Aa'));const t=document.createElement('strong');t.textContent=!model?'voCat DB를 불러오세요':q?'일치하는 단어가 없어요':'첫 단어를 기록해 보세요';e.append(t);$('rows').append(e);}for(const item of list){const row=cell('row','');row.append(cell('word',item.word||''),cell('meaning',item.meaning||''));const a=cell('row-actions','');const b=document.createElement('button');b.className='icon';b.textContent='수정';b.disabled=busy;b.setAttribute('aria-label',(item.word||'단어')+' 수정');b.onclick=()=>{if(busy)return;editing=item.id;$('word').value=item.word||'';$('meaning').value=item.meaning||'';$('form-title').textContent='단어 수정';$('submit').textContent='변경 저장';$('cancel').hidden=false;$('word').focus();};const del=document.createElement('button');del.className='icon danger';del.textContent='삭제';del.disabled=busy;del.setAttribute('aria-label',(item.word||'단어')+' 삭제');del.onclick=()=>run(async()=>{if(!confirm('“'+(item.word||'단어')+'”을 삭제할까요? Drive 반영은 업로드 후 이루어집니다.'))return;const book=$('book').value;model.setDeleted(item.id,book,true);lastDeleted={id:item.id,book};$('undo-delete').hidden=false;if(editing===item.id)reset();dirty=true;render();tell('단어를 삭제했습니다. 실수했다면 삭제 취소를 누르세요. Drive 반영은 업로드가 필요합니다.');});a.append(b,del);row.append(a);$('rows').append(row);}controls();}
 function replaceAllowed(){return !dirty||confirm('현재 편집 내용이 사라집니다. 먼저 .db를 다운로드했나요? 새 DB로 바꿀까요?');}
 async function loadDB(bytes,name,driveSource){if(bytes.length>30*1024*1024)throw Error('이 버전은 30MB 이하 DB를 지원합니다.');if(new TextDecoder().decode(bytes.slice(0,16))!=='SQLite format 3\0')throw Error('SQLite DB 파일이 아닙니다.');const SQL=await sqlReady;const next=new VocatDB(SQL,bytes);const books=next.books();if(!books.length){next.close();throw Error('사용 가능한 단어장이 없습니다. voCat에서 단어장을 먼저 만들어 주세요.');}if(model)model.close();model=next;lastDeleted=null;$('undo-delete').hidden=true;dbName=name;source=driveSource;dirty=false;reset();$('book').replaceChildren();for(const b of books){const o=document.createElement('option');o.value=b.id;o.textContent=b.name||'이름 없는 단어장';$('book').append(o);}$('db-info').textContent=(source?'Drive: ':'로컬: ')+name;render();tell('DB를 불러왔습니다. 단어장을 선택하고 편집하세요.');}
-$('save-settings').onclick=()=>run(async()=>{const c=config();if(token)throw Error('연결을 해제한 다음 설정을 변경하세요.');if(!c.clientId.endsWith('.apps.googleusercontent.com')||!c.apiKey||!/^\d+$/.test(c.appId)||!$('account').checkValidity()||!c.account)throw Error('Client ID, API Key, 프로젝트 번호, 이메일을 모두 입력하세요.');localStorage.setItem(CONFIG,JSON.stringify(c));tell('설정을 저장했습니다. Google 로그인 버튼을 누르세요.');});
+$('save-settings').onclick=()=>run(async()=>{const c=config();if(token)throw Error('연결을 해제한 다음 설정을 변경하세요.');if(!c.clientId.endsWith('.apps.googleusercontent.com')||!c.apiKey||!/^\d+$/.test(c.appId)||!$('account').checkValidity()||(!managed&&!c.account))throw Error('Client ID, API Key, 프로젝트 번호, 이메일을 모두 입력하세요.');localStorage.setItem(CONFIG,JSON.stringify(managed?{account:c.account}:c));tell('설정을 저장했습니다. Google 로그인 버튼을 누르세요.');});
 $('local-open').onclick=()=>{if(replaceAllowed())$('file').click();};$('file').onchange=e=>{const f=e.target.files[0];if(f)run(async()=>{if(f.size>30*1024*1024)throw Error('30MB 이하 DB를 선택하세요.');await loadDB(new Uint8Array(await f.arrayBuffer()),f.name,null);});e.target.value='';};
 $('book').onchange=()=>{reset();render();};$('search').oninput=render;$('cancel').onclick=()=>{reset();tell('수정을 취소했습니다.');};
 $('form').onsubmit=e=>{e.preventDefault();run(async()=>{if(!model)throw Error('먼저 DB를 불러오세요.');const was=editing;model.save({id:editing,book:$('book').value,word:$('word').value,meaning:$('meaning').value});dirty=true;reset();render();$('word').focus();tell(was?'변경했습니다. 다운로드 또는 Drive 업로드로 저장하세요.':'단어를 추가했습니다. 다운로드 또는 Drive 업로드로 저장하세요.');});};
@@ -24,7 +27,7 @@ function download(bytes,name){const url=URL.createObjectURL(new Blob([bytes],{ty
 $('export').onclick=()=>run(async()=>{download(model.export(),dbName.replace(/\.db$/i,'')+'-edited.db');tell('수정한 DB 다운로드를 요청했습니다. Drive에는 아직 업로드하지 않았습니다.');});
 $('legacy').onclick=()=>run(async()=>{const items=JSON.parse(localStorage.getItem('vocat-word-note-v1')||'[]');if(!Array.isArray(items)||!items.length)throw Error('이 주소의 브라우저에 이전 노트가 없습니다. 이전 HTML에서 JSON으로 내보낸 자료는 별도 변환이 필요합니다.');if(items.length>10000||items.some(x=>!x||typeof x.word!=='string'||typeof x.meaning!=='string'||!x.word.trim()||!x.meaning.trim()||x.word.length>200||x.meaning.length>2000))throw Error('이전 노트 데이터가 올바르지 않습니다.');if(!confirm(items.length+'개를 현재 단어장에 추가할까요? 기존 항목과 중복될 수 있습니다.'))return;const snapshot=model.export();try{for(const item of items)model.save({book:$('book').value,word:item.word,meaning:item.meaning});}catch(e){const SQL=await sqlReady;model.close();model=new VocatDB(SQL,snapshot);throw e;}dirty=true;reset();render();tell('이전 노트를 추가했습니다. .db로 저장하세요.');});
 function clearAuth(){token=null;expires=0;email='';folder=null;$('account-info').textContent='Google 계정이 연결되지 않았습니다.';controls();}
-$('login').onclick=()=>{if(busy)return;try{if(location.protocol==='file:')throw Error('Google 로그인은 Render 또는 localhost 주소에서 사용하세요.');const c=config();if(!c.clientId||!c.account||!c.apiKey||!c.appId){$('settings').open=true;throw Error('Google Drive 연결 설정을 먼저 입력하세요.');}if(!window.google?.accounts?.oauth2)throw Error('Google 로그인 모듈이 로딩 중이거나 차단됐습니다. 잠시 후 다시 누르세요.');const client=google.accounts.oauth2.initTokenClient({client_id:c.clientId,scope:SCOPE+' openid email',hint:c.account,include_granted_scopes:false,error_callback:()=>{tell('로그인 창이 닫혔거나 차단됐습니다. 다시 시도하세요.');},callback:r=>run(async()=>{if(r.error)throw Error('Google 권한 승인 실패: '+r.error);if(!google.accounts.oauth2.hasGrantedAllScopes(r,SCOPE)){clearAuth();throw Error('선택한 Drive 파일 접근 권한을 승인해야 합니다.');}clearAuth();const response=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+r.access_token}});if(!response.ok)throw Error('로그인 계정을 확인할 수 없습니다.');const user=await response.json();if(user.email?.toLowerCase()!==c.account||!user.email_verified)throw Error('설정한 Google 계정으로 로그인하세요.');token=r.access_token;expires=Date.now()+Number(r.expires_in)*1000-30000;email=user.email.toLowerCase();$('account-info').textContent='연결됨: '+email;tell('Google 계정을 확인했습니다. vocat 폴더를 선택하세요.');})});client.requestAccessToken({prompt:'select_account'});}catch(e){tell(e.message);}};
+$('login').onclick=()=>{if(busy)return;try{if(location.protocol==='file:')throw Error('Google 로그인은 Render 또는 localhost 주소에서 사용하세요.');const c=config();if(!c.clientId||(!managed&&!c.account)||!c.apiKey||!c.appId){$('settings').open=true;throw Error('Google Drive 연결 설정을 먼저 입력하세요.');}if(!window.google?.accounts?.oauth2)throw Error('Google 로그인 모듈이 로딩 중이거나 차단됐습니다. 잠시 후 다시 누르세요.');const client=google.accounts.oauth2.initTokenClient({client_id:c.clientId,scope:SCOPE+' openid email',...(c.account?{hint:c.account}:{}),include_granted_scopes:false,error_callback:()=>{tell('로그인 창이 닫혔거나 차단됐습니다. 다시 시도하세요.');},callback:r=>run(async()=>{if(r.error)throw Error('Google 권한 승인 실패: '+r.error);if(!google.accounts.oauth2.hasGrantedAllScopes(r,SCOPE)){clearAuth();throw Error('선택한 Drive 파일 접근 권한을 승인해야 합니다.');}clearAuth();const response=await fetch('https://www.googleapis.com/oauth2/v3/userinfo',{signal:AbortSignal.timeout(30000),headers:{Authorization:'Bearer '+r.access_token}});if(!response.ok)throw Error('로그인 계정을 확인할 수 없습니다.');const user=await response.json();if(!user.email||!user.email_verified||(c.account&&user.email.toLowerCase()!==c.account))throw Error('설정한 Google 계정으로 로그인하세요.');token=r.access_token;expires=Date.now()+Number(r.expires_in)*1000-30000;email=user.email.toLowerCase();$('account-info').textContent='연결됨: '+email;tell('Google 계정을 확인했습니다. vocat 폴더를 선택하세요.');})});client.requestAccessToken({prompt:'select_account'});}catch(e){tell(e.message);}};
 $('logout').onclick=()=>{if(token)google.accounts.oauth2.revoke(token,()=>{});clearAuth();tell('Google 연결을 해제했습니다. 편집 중인 DB는 유지됩니다.');};
 async function api(path,options={}){if(!signedIn())throw Error('Google 로그인이 만료됐습니다. 다시 로그인하세요.');const response=await fetch('https://www.googleapis.com/'+path,{signal:AbortSignal.timeout(30000),...options,headers:{Authorization:'Bearer '+token,...options.headers}});if(!response.ok){if(response.status===401)clearAuth();let message='';try{message=(await response.json()).error?.message||'';}catch{}throw Error('Drive 요청 실패 ('+response.status+'): '+message);}return response;}
 async function meta(id){return (await api('drive/v3/files/'+encodeURIComponent(id)+'?fields=id,name,mimeType,parents,version,md5Checksum,size,trashed,capabilities(canEdit)')).json();}
@@ -76,7 +79,7 @@ function examResult(){
  $('exam-score').textContent=Math.round(correct/total*100)+'%';
  const list=$('exam-review');list.replaceChildren();
  for(const r of wrong){const row=cell('exam-review-item',''),left=cell('',''),right=cell('','');const word=document.createElement('strong');word.textContent=r.question.word;left.append(word,cell('muted',r.question.meaning));right.append(cell('muted','입력한 답'),cell('',r.skipped?'(건너뜀)':r.input));row.append(left,right);list.append(row);}
- $('exam-review-wrap').hidden=wrong.length===0;$('exam-retry').hidden=wrong.length===0;$('exam-restart').focus();
+ $('exam-review-wrap').hidden=wrong.length===0;$('exam-retry').hidden=wrong.length===0;$(wrong.length?'exam-retry':'exam-restart').focus();
 }
 $('exam-open').onclick=()=>{if(!model||busy)return;try{examSetup();$('exam-dialog').showModal();$('exam-mode').focus();}catch(e){tell(e.message||'시험을 시작할 수 없습니다.');}};
 $('exam-mode').onchange=()=>{$('exam-start').disabled=!VocatExam.select(examRows,$('exam-mode').value).length;};
@@ -88,5 +91,51 @@ $('exam-restart').onclick=()=>{examSetup();$('exam-mode').focus();};
 $('exam-retry').onclick=()=>{if(examSession?.wrong.length)examBegin(examSession.wrong.map(r=>r.question),'all');};
 $('exam-close').onclick=()=>$('exam-dialog').close();
 $('exam-dialog').addEventListener('close',()=>{examRows=[];examSession=null;$('exam-open').focus();});
+
+/* Keyboard-first workflows. Native Tab/Enter and browser shortcuts remain available. */
+const KEY_PREF='vocat-keyboard-shortcuts-v1';
+let shortcuts=true;
+try{shortcuts=localStorage.getItem(KEY_PREF)!=='off';}catch{}
+$('keyboard-shortcuts').checked=shortcuts;
+$('keyboard-shortcuts').onchange=()=>{shortcuts=$('keyboard-shortcuts').checked;try{localStorage.setItem(KEY_PREF,shortcuts?'on':'off');}catch{}};
+let helpReturn=null;
+$('keyboard-help').onclick=()=>{helpReturn=document.activeElement;$('keyboard-dialog').showModal();$('keyboard-close').focus();};
+$('keyboard-close').onclick=()=>$('keyboard-dialog').close();
+$('keyboard-dialog').addEventListener('close',()=>{if(helpReturn?.isConnected&&!helpReturn.disabled)helpReturn.focus();else $('keyboard-help').focus();});
+function activate(id){const el=$(id);if(!el||el.disabled||el.hidden)return false;el.click();return true;}
+function focusControl(id){const el=$(id);if(!el||el.disabled||el.hidden)return false;el.focus();return true;}
+function moveRow(event){
+ const buttons=Array.from($('rows').querySelectorAll('button.icon:not(.danger):not(:disabled)'));
+ if(!buttons.length)return false;
+ const pos=buttons.indexOf(event.target);
+ if(event.target===$('search')){buttons[0].focus();return true;}
+ const next=pos+(event.key==='ArrowUp'?-1:1);
+ if(pos<0)return false;
+ if(next<0)$('search').focus();else if(next<buttons.length)buttons[next].focus();
+ return true;
+}
+document.addEventListener('keydown',event=>{
+ if(event.defaultPrevented||event.isComposing||event.keyCode===229||event.repeat)return;
+ const key=event.key,target=event.target;
+ const exam=$('exam-dialog'),help=$('keyboard-dialog');
+ // Ctrl+Enter provides an explicit skip/start action even when typing.
+ if(exam.open){
+  if(event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.shiftKey&&key==='Enter'){
+   const id=!$('exam-setup').hidden?'exam-start':!$('exam-question').hidden&&!$('exam-skip').hidden?'exam-skip':null;
+   if(id&&activate(id))event.preventDefault();
+  }
+  return;
+ }
+ if(help.open||event.ctrlKey||event.altKey||event.metaKey)return;
+ if(key==='Escape'&&!event.shiftKey&&[ $('word'),$('meaning'),$('search') ].includes(target)){event.preventDefault();$('keyboard-help').focus();return;}
+ if(target===$('word')&&key==='Enter'&&!event.shiftKey){event.preventDefault();$('meaning').focus();return;}
+ if((target===$('search')&&(key==='ArrowDown'||key==='Enter'))||(target?.matches?.('#rows button.icon:not(.danger)')&&(key==='ArrowDown'||key==='ArrowUp'))){
+  if(!event.shiftKey&&moveRow(event))event.preventDefault();
+  return;
+ }
+ if(!shortcuts||target?.isContentEditable||target?.closest?.('input,select,textarea,[role="textbox"],[contenteditable="true"]')||event.shiftKey&&key!=='?')return;
+ const actions={'?':()=>activate('keyboard-help'),'/':()=>focusControl('search'),b:()=>focusControl('book'),n:()=>{if(!model||busy)return false;if(editing!==null&&!confirm('현재 단어 수정을 취소하고 새 단어를 입력할까요?'))return true;if(editing!==null)reset();return focusControl('word');},t:()=>activate('exam-open'),o:()=>activate('local-open'),g:()=>activate('login'),f:()=>activate('folder'),d:()=>activate('drive-open'),x:()=>activate('export'),h:()=>{if(busy)return false;$('settings').open=true;$('settings').querySelector('summary').focus();return true;}};
+ if(Object.prototype.hasOwnProperty.call(actions,key.toLowerCase())&&actions[key.toLowerCase()]())event.preventDefault();
+});
 
 render();

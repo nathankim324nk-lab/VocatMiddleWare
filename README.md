@@ -12,7 +12,7 @@ Render에서 **New → Static Site**로 저장소를 연결합니다.
 |---|---|
 | Branch | main (실제 기본 브랜치가 다르면 해당 브랜치) |
 | Root Directory | 비워 두기 |
-| Build Command | 비워 두기 (빌드 없는 정적 파일) |
+| Build Command | `node scripts/build-drive-config.cjs` (접속 시 Google 설정 자동 적용) |
 | Publish Directory | dist |
 
 배포 후 발급된 HTTPS 주소를 다음 Google 설정에 사용합니다. Web Service로 만들었다면 Static Site로 새로 만들어야 합니다. 이 프로젝트에는 서버 시작 명령이 없습니다.
@@ -27,10 +27,14 @@ https://console.cloud.google.com/ 에서 프로젝트를 만들거나 선택합�
 4. **Authorized JavaScript origins**에 Render 주소의 원점(예: `https://your-app.onrender.com`)을 등록합니다. 경로와 마지막 `/`는 넣지 않습니다. 이 구현은 팝업 기반이므로 Redirect URI나 Client Secret을 사용하지 않습니다.
 5. Picker용 **API Key**를 만듭니다. 웹사이트 제한에 `https://your-app.onrender.com/*`와 `https://docs.google.com/*`를 등록합니다. API 제한에는 Google Picker API와 Google Drive API를 지정합니다.
 6. 프로젝트의 **숫자로 된 프로젝트 번호**를 확인합니다. 프로젝트 이름/문자열 ID와 다릅니다.
-7. 배포한 사이트의 **Google Drive 연결 설정**에 Client ID, 제한된 API Key, 프로젝트 번호, 본인 Google 이메일을 입력하고 저장합니다. 이 값들은 현재 브라우저에만 저장됩니다.
+7. Render Static Site의 Environment에 다음 3개 환경 변수를 등록하고 위 Build Command로 재배포합니다. 이후 사이트에서는 **Google 로그인**만 하면 됩니다. 배포 환경 변수가 없으면 기존 수동 설정으로 동작합니다.
 8. **Google 로그인**에서 그 계정으로 승인 → **vocat 폴더 선택** → **Drive DB 불러오기**를 진행합니다. 폴더만 선택한다고 모든 하위 파일의 접근 권한이 생기는 것은 아니므로 DB 파일도 선택창에서 직접 선택합니다.
 
-이메일을 입력하는 것만으로 Drive에 접속되지는 않습니다. Google이 발급한 OAuth 토큰과 사용자의 승인이 필요합니다. 토큰은 메모리에만 유지되며 만료되면 다시 로그인합니다. 계정이 설정한 이메일과 다르면 연결하지 않습니다. 비밀번호나 Client Secret을 이 앱에 입력하지 마세요.
+`VOCAT_GOOGLE_CLIENT_ID` = OAuth 웹 Client ID, `VOCAT_GOOGLE_PICKER_API_KEY` = 웹사이트/API 제한을 적용한 Picker 키, `VOCAT_GOOGLE_PROJECT_NUMBER` = 숫자 프로젝트 번호. 세 값은 브라우저에서 사용되는 **공개 앱 설정**이며 빌드 결과인 `dist/drive-config.js`에서 확인할 수 있습니다. GitHub에 실값을 커밋할 필요는 없지만, 비밀 저장소처럼 숨겨지지는 않습니다. Client Secret, 서비스 계정 키, OAuth 토큰은 넣지 마세요.
+
+배포 설정 사용 시 이메일은 선택값이며 Google에서 선택하고 확인한 계정에 연결합니다. 특정 계정만 허용하려면 연결 설정에서 해당 이메일을 저장하거나 Google OAuth 테스트 사용자 목록을 제한하세요. 수동 설정에서는 이메일이 필수입니다.
+
+이메일을 입력하는 것만으로 Drive에 접속되지는 않습니다. Google이 발급한 OAuth 토큰과 사용자의 승인이 필요합니다. 토큰은 메모리에만 유지되며 만료되면 다시 로그인합니다. 이메일을 지정한 경우 해당 이메일과 다른 계정은 연결하지 않습니다. 비밀번호나 Client Secret을 이 앱에 입력하지 마세요.
 
 ## 3. 사용 순서
 
@@ -45,6 +49,10 @@ Drive 업로드는 이 앱에서 Drive로 불러온 파일에만 가능합니다
 업로드 직전에 원본 버전과 체크섬을 확인하고, 같은 폴더에 `.bak` 백업을 만든 뒤 원본 파일 ID를 유지하며 내용을 교체합니다. 업로드 후 다시 읽어 SHA-256으로 내용을 비교합니다. 백업 생성 실패 또는 원본 변경 감지 시 교체하지 않습니다. 네트워크 실패로 업로드 결과가 불확실한 경우 자동 재시도하지 않고 다시 불러오도록 안내합니다.
 
 **양쪽에서 동시에 수정하는 병합 기능은 없습니다.** 업로드 전 버전 확인과 교체 사이를 원자적으로 잠그지는 않으므로, 모바일 업로드와 웹 업로드를 동시에 진행하지 마세요. 수정 파일을 로컬로 내려받아 보관할 수도 있습니다.
+
+## 키보드 중심 사용
+
+Tab / Shift+Tab / Enter로 이동·실행할 수 있습니다. 입력창 밖에서 `?`를 누르면 단축키 목록과 한 글자 단축키 끄기 옵션이 열립니다. `/` 검색, `B` 단어장, `N` 새 단어, `T` 시험, `O` 로컬 DB, `G` 로그인, `F` 폴더, `D` Drive DB, `X` 다운로드, `H` 설정을 지원합니다. 검색 결과는 아래 방향키로 진입하고 위/아래 방향키로 수정 버튼을 탐색합니다. 단어 입력 후 Enter로 뜻, 다시 Enter로 저장합니다. 시험은 Ctrl+Enter 시작/건너뛰기, Enter 채점/다음, Esc 닫기를 지원합니다. 편집·검색 입력창에서는 Esc로 입력을 유지한 채 빠져나올 수 있습니다. Drive 업로드와 삭제 확인은 기존대로 유지합니다. Google 팝업과 파일 선택창의 조작은 Google과 브라우저의 기본 키보드 기능을 따릅니다.
 
 ## 영어 단어 시험
 
@@ -68,7 +76,7 @@ Drive 업로드는 이 앱에서 Drive로 불러온 파일에만 가능합니다
 
 ## 개발 검증
 
-시험 로직은 `node --test test-exam.cjs`로 검증할 수 있습니다.
+시험, 키보드, Google 설정 로직은 `node --test test-exam.cjs test-keyboard-config.cjs`로 검증할 수 있습니다. Google OAuth는 모의 응답으로 검사합니다.
 
 Node.js가 있다면 다음과 같이 로컬 DB 복사본으로 테스트할 수 있습니다.
 
