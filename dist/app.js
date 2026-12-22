@@ -72,6 +72,8 @@ function controls() {
   $('legacy').disabled = busy || !model;
   $('exam-open').disabled = busy || !model;
   $('slide-open').disabled = busy || !model;
+  $('reference-open').disabled = busy || !model || !signedIn();
+  referenceControls();
   slideControls();
   $('folder').disabled = busy || !signedIn();
   $('drive-open').disabled = busy || !signedIn() || !folder;
@@ -503,8 +505,8 @@ async function picker(mode) {
     } else {
       view = new google.picker.DocsView(google.picker.ViewId.DOCS)
         .setIncludeFolders(true)
-        .setSelectFolderEnabled(false)
-        .setParent(folder.id);
+        .setSelectFolderEnabled(false);
+      if (mode === 'file') view.setParent(folder.id);
     }
     new google.picker.PickerBuilder()
       .addView(view)
@@ -513,7 +515,11 @@ async function picker(mode) {
       .setOAuthToken(token)
       .setOrigin(location.origin)
       .setTitle(
-        mode === 'folder' ? 'vocat 폴더를 선택하세요' : 'vocat 폴더의 .db 파일을 선택하세요'
+        mode === 'folder'
+          ? 'vocat 폴더를 선택하세요'
+          : mode === 'reference'
+            ? '참고용 단어장 DB를 선택하세요'
+            : 'vocat 폴더의 .db 파일을 선택하세요'
       )
       .setCallback((data) => {
         if (data.action === google.picker.Action.PICKED) resolve(data.docs[0]);
@@ -899,6 +905,193 @@ $('slide-dialog').addEventListener('close', () => {
   else $('slide-open').focus();
 });
 
+/* A second DB supplies reference words. Only explicit imports write to the main DB. */
+let referenceModel = null;
+let referenceSession = null;
+let referenceReturn = null;
+let referenceMask = 'word';
+function referenceControls() {
+  const active = Boolean(
+    referenceSession && referenceSession.index < referenceSession.words.length
+  );
+  $('reference-pick').disabled = busy || !signedIn() || !model;
+  $('reference-day').disabled = busy || !referenceModel;
+  $('reference-target').disabled = busy || !model;
+  $('reference-add').disabled = busy || !model || !active;
+  $('reference-next').disabled = busy || !active;
+  $('reference-prev').disabled = busy || !referenceSession || referenceSession.index === 0;
+  $('reference-mask').disabled = busy || !active;
+}
+function referenceApplyMask() {
+  const hideWord = referenceMask === 'word';
+  $('reference-word').hidden = hideWord;
+  $('reference-word-mask').hidden = !hideWord;
+  $('reference-meaning').hidden = !hideWord;
+  $('reference-meaning-mask').hidden = hideWord;
+  $('reference-mask').textContent = 'O · ' + (hideWord ? '영어 가림' : '한글 뜻 가림');
+}
+function referenceRender() {
+  if (!referenceSession) return;
+  const { words, index } = referenceSession;
+  const word = words[index];
+  $('reference-position').textContent = words.length
+    ? Math.min(index + 1, words.length) + ' / ' + words.length
+    : '0 / 0';
+  $('reference-card').hidden = !word;
+  $('reference-finish').hidden = Boolean(word);
+  $('reference-finish').textContent = words.length
+    ? '이 Day의 마지막 단어까지 확인했어요.'
+    : '이 단어장에는 단어가 없습니다.';
+  if (word) {
+    $('reference-word').textContent = word.word || '단어 없음';
+    $('reference-meaning').textContent = word.meaning || '뜻 없음';
+    referenceApplyMask();
+  }
+  referenceControls();
+}
+function referenceFocus() {
+  if (!referenceSession) return;
+  $(
+    referenceSession.index < referenceSession.words.length ? 'reference-card' : 'reference-finish'
+  ).focus();
+}
+function referenceChangeDay() {
+  if (!referenceModel) return;
+  const book = $('reference-day').value;
+  referenceSession = { book, words: referenceModel.words(book), index: 0 };
+  $('reference-feedback').textContent = '';
+  referenceRender();
+}
+function referenceShow() {
+  const target = $('reference-target');
+  const previousTarget = target.value;
+  target.replaceChildren();
+  const books = model.books();
+  for (const book of books) {
+    const option = document.createElement('option');
+    option.value = book.id;
+    option.textContent = book.name || '이름 없는 단어장';
+    target.append(option);
+  }
+  target.value = books.some((book) => book.id === previousTarget)
+    ? previousTarget
+    : $('book').value;
+  if (!referenceSession) referenceChangeDay();
+  referenceRender();
+  $('reference-dialog').showModal();
+  referenceFocus();
+}
+function referencePick() {
+  const wasOpen = $('reference-dialog').open;
+  // Google Picker must be shown outside the native dialog's modal top layer.
+  if (wasOpen) $('reference-dialog').close();
+  return run(async () => {
+    const selected = await picker('reference');
+    if (!selected) return;
+    if (selected.id === source?.id) throw Error('현재 편집 중인 DB와 다른 참고 DB를 선택하세요.');
+    const before = await meta(selected.id);
+    if (before.trashed || !before.name.toLowerCase().endsWith('.db'))
+      throw Error('.db 파일을 선택하세요.');
+    if (Number(before.size) > 30 * 1024 * 1024) throw Error('30MB 이하 DB를 선택하세요.');
+    const bytes = new Uint8Array(
+      await (
+        await api('drive/v3/files/' + encodeURIComponent(before.id) + '?alt=media')
+      ).arrayBuffer()
+    );
+    if (
+      bytes.length > 30 * 1024 * 1024 ||
+      new TextDecoder().decode(bytes.slice(0, 16)) !== 'SQLite format 3\0'
+    ) {
+      throw Error('지원하는 크기의 SQLite DB 파일을 선택하세요.');
+    }
+    const after = await meta(selected.id);
+    if (before.version !== after.version)
+      throw Error('다운로드 중 파일이 변경됐습니다. 다시 선택하세요.');
+    const SQL = await sqlReady;
+    const next = new VocatDB(SQL, bytes);
+    const books = next.books();
+    if (!books.length) {
+      next.close();
+      throw Error('참고 DB에 사용할 수 있는 단어장이 없습니다.');
+    }
+    if (referenceModel) referenceModel.close();
+    referenceModel = next;
+    $('reference-file-name').textContent = after.name;
+    const days = $('reference-day');
+    days.replaceChildren();
+    for (const book of books) {
+      const option = document.createElement('option');
+      option.value = book.id;
+      option.textContent = book.name || '이름 없는 단어장';
+      days.append(option);
+    }
+    days.value = books[0].id;
+    referenceChangeDay();
+  }).then(() => {
+    if (referenceModel && (wasOpen || referenceSession)) referenceShow();
+  });
+}
+function referenceMove(step) {
+  if (busy || !referenceSession) return false;
+  const next = referenceSession.index + step;
+  if (next < 0 || next > referenceSession.words.length) return false;
+  referenceSession.index = next;
+  $('reference-feedback').textContent = '';
+  referenceRender();
+  referenceFocus();
+  return true;
+}
+function referenceAdd() {
+  return run(async () => {
+    if (!model || !referenceModel || !referenceSession) return;
+    const word = referenceSession.words[referenceSession.index];
+    if (!word) return;
+    try {
+      const result = model.importWord({
+        source: referenceModel,
+        sourceBook: referenceSession.book,
+        id: word.id,
+        book: $('reference-target').value,
+      });
+      if (result.added) {
+        dirty = true;
+        $('reference-feedback').textContent =
+          word.word + ' · 내 단어장에 미암기로 추가했습니다. Enter로 다음 단어를 보세요.';
+      } else {
+        $('reference-feedback').textContent = '같은 단어와 뜻이 내 단어장에 이미 있습니다.';
+      }
+    } catch (error) {
+      $('reference-feedback').textContent = '추가 실패 · ' + error.message;
+      throw error;
+    }
+  }).then(referenceFocus);
+}
+$('reference-open').onclick = () => {
+  if (busy || !model || !signedIn()) return;
+  referenceReturn = document.activeElement;
+  if (referenceModel) referenceShow();
+  else return referencePick();
+};
+$('reference-pick').onclick = referencePick;
+$('reference-day').onchange = referenceChangeDay;
+$('reference-target').onchange = () => {
+  $('reference-feedback').textContent = '';
+};
+$('reference-add').onclick = referenceAdd;
+$('reference-next').onclick = () => referenceMove(1);
+$('reference-prev').onclick = () => referenceMove(-1);
+$('reference-mask').onclick = () => {
+  if (busy || !referenceSession) return;
+  referenceMask = referenceMask === 'word' ? 'meaning' : 'word';
+  referenceApplyMask();
+};
+$('reference-close').onclick = () => $('reference-dialog').close();
+$('reference-dialog').addEventListener('close', () => {
+  render();
+  if (referenceReturn?.isConnected && !referenceReturn.disabled) referenceReturn.focus();
+  else $('reference-open').focus();
+});
+
 /* Keyboard-first workflows. Native Tab/Enter and browser shortcuts remain available. */
 const KEY_PREF = 'vocat-keyboard-shortcuts-v1';
 let shortcuts = true;
@@ -964,6 +1157,33 @@ document.addEventListener('keydown', (event) => {
           ? 'exam-skip'
           : null;
       if (id && activate(id)) event.preventDefault();
+    }
+    return;
+  }
+  if ($('reference-dialog').open) {
+    if (event.ctrlKey || event.altKey || event.metaKey || busy) return;
+    if (key === 'Escape') {
+      event.preventDefault();
+      $('reference-dialog').close();
+      return;
+    }
+    if (
+      target?.isContentEditable ||
+      target?.closest?.('input,select,textarea,[role="textbox"],[contenteditable="true"]')
+    )
+      return;
+    if (shortcuts && (key.toLowerCase() === 'q' || event.code === 'KeyQ')) {
+      event.preventDefault();
+      referenceAdd();
+    } else if (shortcuts && (key.toLowerCase() === 'o' || event.code === 'KeyO')) {
+      event.preventDefault();
+      activate('reference-mask');
+    } else if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      event.preventDefault();
+      referenceMove(key === 'ArrowLeft' ? -1 : 1);
+    } else if (key === 'Enter' && !target?.closest?.('button')) {
+      event.preventDefault();
+      referenceMove(1);
     }
     return;
   }
@@ -1044,6 +1264,7 @@ document.addEventListener('keydown', (event) => {
     },
     t: () => activate('exam-open'),
     s: () => activate('slide-open'),
+    r: () => activate('reference-open'),
     o: () => activate('local-open'),
     g: () => activate('login'),
     f: () => activate('folder'),
