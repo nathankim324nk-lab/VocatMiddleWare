@@ -95,3 +95,74 @@ test('invalid, missing, deleted and wrong-book operations fail without writes; s
   assert.deepEqual(stats(editor), { total: 3, nFamiliar: 1, nUnfamiliar: 1 });
  } finally { editor.close(); }
 });
+
+
+test('reference import creates a new unfamiliar record with notes, preserving source and other target words', async () => {
+ const { editor: source } = await fixture();
+ const { SQL, editor: target } = await fixture();
+ try {
+  source.db.run('ALTER TABLE Corpus ADD COLUMN desc TEXT');
+  target.db.run('ALTER TABLE Corpus ADD COLUMN desc TEXT');
+  source.db.run("UPDATE Corpus SET familiar=1,desc='원본 분류: 빈출단어 / DAY01' WHERE id='a'");
+  const sourceBefore = source.rows('SELECT * FROM Corpus ORDER BY id');
+  const existingTarget = target.rows("SELECT * FROM Corpus WHERE id='other-word'")[0];
+  const result = target.importWord({source, sourceBook:'book', id:'a', book:'other'});
+  assert.equal(result.added, true);
+  assert.notEqual(result.id, 'a');
+  assert.equal(result.familiar, -1);
+  const imported = target.rows('SELECT * FROM Corpus WHERE id=?',[result.id])[0];
+  assert.equal(imported.word, 'alpha');
+  assert.equal(imported.meaning, '첫째');
+  assert.equal(imported.familiar, -1);
+  assert.equal(imported.vocabularyId, 'other');
+  assert.equal(imported.desc, '원본 분류: 빈출단어 / DAY01');
+  assert.deepEqual(source.rows('SELECT * FROM Corpus ORDER BY id'), sourceBefore);
+  assert.deepEqual(target.rows("SELECT * FROM Corpus WHERE id='other-word'")[0], existingTarget);
+  const reopened = new VocatDB(SQL, target.export());
+  try {
+   assert.deepEqual(reopened.rows("SELECT total,nFamiliar,nUnfamiliar FROM Vocabulary WHERE id='other'")[0],{total:2,nFamiliar:1,nUnfamiliar:1});
+   assert.equal(reopened.words('other').find(word=>word.id===result.id).familiar,-1);
+  } finally { reopened.close(); }
+ } finally { source.close(); target.close(); }
+});
+
+test('reference repeated import skips duplicates and preserves their learned state', async () => {
+ const { editor: source } = await fixture();
+ const { editor: target } = await fixture();
+ try {
+  const request={source,sourceBook:'book',id:'a',book:'other'};
+  const first=target.importWord(request);
+  target.save({id:first.id,book:'other',word:' ALPHA ',meaning:'첫째',familiar:1});
+  const before=target.rows('SELECT * FROM Corpus ORDER BY id');
+  const duplicate=target.importWord(request);
+  assert.equal(duplicate.added,false);
+  assert.equal(duplicate.id,first.id);
+  assert.equal(duplicate.familiar,1);
+  assert.deepEqual(target.rows('SELECT * FROM Corpus ORDER BY id'),before);
+  // The same word in another destination book is allowed.
+  const another=target.importWord({source,sourceBook:'book',id:'a',book:'book'});
+  assert.equal(another.added,false); // Existing alpha in the original destination book.
+ } finally { source.close(); target.close(); }
+});
+
+test('reference imports validate both books and roll back on statistics or note failures', async () => {
+ const { editor: source } = await fixture();
+ const { editor: target } = await fixture();
+ try {
+  const before=target.rows('SELECT * FROM Corpus ORDER BY id');
+  for (const request of [
+   {source,sourceBook:'book',id:'deleted',book:'other'},
+   {source,sourceBook:'other',id:'a',book:'other'},
+   {source,sourceBook:'book',id:'a',book:'missing'},
+   {source:target,sourceBook:'book',id:'a',book:'other'}
+  ]) assert.throws(()=>target.importWord(request));
+  target.db.run("CREATE TRIGGER fail_import BEFORE UPDATE ON Vocabulary BEGIN SELECT RAISE(ABORT,'failure'); END");
+  assert.throws(()=>target.importWord({source,sourceBook:'book',id:'a',book:'other'}));
+  assert.deepEqual(target.rows('SELECT * FROM Corpus ORDER BY id'),before);
+  target.db.run('DROP TRIGGER fail_import');
+  source.db.run('ALTER TABLE Corpus ADD COLUMN desc TEXT');
+  source.db.run("UPDATE Corpus SET desc='source note' WHERE id='a'");
+  assert.throws(()=>target.importWord({source,sourceBook:'book',id:'a',book:'other'}));
+  assert.deepEqual(target.rows('SELECT * FROM Corpus ORDER BY id'),before);
+ } finally { source.close(); target.close(); }
+});
