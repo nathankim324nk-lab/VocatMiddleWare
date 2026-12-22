@@ -216,3 +216,53 @@ test('slide write failures preserve position and dirty flag; empty books do not 
  assert.equal(empty.els['slide-dialog'].open, undefined);
  assert.match(empty.els.status.textContent, /단어가 없습니다/);
 });
+
+
+test('O alternates English and meaning covers, retains the choice across slides, and does not write DB', async () => {
+ const s = setup();
+ loadSlides(s);
+ s.key('s', s.els['keyboard-help']);
+ assert.equal(s.els['slide-word'].hidden, true);
+ assert.equal(s.els['slide-word-mask'].hidden, false);
+ assert.equal(s.els['slide-meaning'].hidden, false);
+ assert.equal(s.els['slide-meaning-mask'].hidden, true);
+ assert.equal(s.key('o'), true);
+ assert.equal(s.els['slide-word'].hidden, false);
+ assert.equal(s.els['slide-meaning'].hidden, true);
+ assert.equal(s.els['slide-meaning-mask'].hidden, false);
+ assert.equal(s.els.file.onclick, undefined);
+ assert.equal(vm.runInContext('dirty', s.ctx), false);
+ s.key('ArrowRight');
+ assert.equal(s.els['slide-word'].textContent, 'beta');
+ assert.equal(s.els['slide-meaning'].hidden, true);
+ assert.equal(s.key('ㅐ', s.els['slide-card'], {code:'KeyO'}), true);
+ assert.equal(s.els['slide-word'].hidden, true);
+ assert.equal(s.els['slide-meaning'].hidden, false);
+ s.key('w');
+ await settleSlides();
+ assert.equal(s.els['slide-word'].textContent, 'gamma');
+ assert.equal(s.els['slide-word'].hidden, true);
+ assert.equal(vm.runInContext('slideWrites.length', s.ctx), 1);
+ s.key('Escape');
+ s.key('s', s.els['keyboard-help']);
+ assert.equal(s.els['slide-word'].hidden, true);
+});
+
+test('mask shortcut respects input, modifiers, held keys and opt-out; button remains available', () => {
+ const s = setup();
+ loadSlides(s);
+ s.key('s', s.els['keyboard-help']);
+ for (const extra of [{ctrlKey:true}, {altKey:true}, {metaKey:true}, {repeat:true}, {isComposing:true}]) {
+  assert.equal(s.key('o', s.els['slide-card'], extra), false);
+ }
+ assert.equal(s.key('o', s.els.word), false);
+ assert.equal(s.els['slide-word'].hidden, true);
+ const off = setup({pref:'off'});
+ loadSlides(off);
+ off.els['slide-open'].click();
+ assert.equal(off.key('o', off.els['slide-card']), false);
+ off.els['slide-mask'].click();
+ assert.equal(off.els['slide-word'].hidden, false);
+ assert.equal(off.els['slide-meaning'].hidden, true);
+ assert.equal(vm.runInContext('dirty', off.ctx), false);
+});
