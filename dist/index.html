@@ -899,6 +899,17 @@
         border-color: #202020;
         background: #f0f0f0;
       }
+      .slide-card .slide-cover {
+        background: #eeeeee;
+        color: #727272;
+        border: 1px dashed #c7c7c7;
+        border-radius: 8px;
+        padding: 12px;
+        user-select: none;
+      }
+      #slide-mask {
+        margin-bottom: 14px;
+      }
       .slide-navigation {
         display: flex;
         justify-content: space-between;
@@ -1145,8 +1156,10 @@
           aria-label="단어 슬라이드 진행률"
         ></progress>
         <section class="slide-card" id="slide-card" tabindex="-1" aria-label="현재 단어">
-          <h3 id="slide-word"></h3>
+          <h3 id="slide-word" hidden></h3>
+          <h3 class="slide-cover" id="slide-word-mask">영어 가림</h3>
           <p id="slide-meaning"></p>
+          <p class="slide-cover" id="slide-meaning-mask" hidden>한글 뜻 가림</p>
         </section>
         <section class="slide-card" id="slide-finish" tabindex="-1" hidden>
           <h3>마지막 단어까지 확인했어요.</h3>
@@ -1182,9 +1195,12 @@
           </button>
         </div>
         <p class="muted" id="slide-instructions">
-          Q / W / E로 분류하면 다음 단어로 이동합니다. ← / →로 이전·다음, Space 또는 Enter로 다음
-          단어를 볼 수 있습니다.
+          O로 영어 가림과 한글 뜻 가림을 전환합니다. Q / W / E로 분류하면 다음 단어로 이동합니다. ←
+          / →로 이전·다음, Space 또는 Enter로 다음 단어를 볼 수 있습니다.
         </p>
+        <button class="ghost" type="button" id="slide-mask" aria-keyshortcuts="o">
+          O · 영어 가림
+        </button>
         <div class="slide-navigation">
           <button class="ghost" type="button" id="slide-prev">← 이전</button>
           <button class="ghost" type="button" id="slide-next">다음 →</button>
@@ -1213,6 +1229,8 @@
           <dd>시험</dd>
           <dt><kbd>S</kbd></dt>
           <dd>단어 슬라이드 열기</dd>
+          <dt><kbd>O</kbd> (슬라이드)</dt>
+          <dd>영어 가림 / 한글 뜻 가림 전환</dd>
           <dt><kbd>Q</kbd> / <kbd>W</kbd> / <kbd>E</kbd></dt>
           <dd>슬라이드에서 미분류 / 미암기 / 암기 완료로 지정하고 다음 단어로 이동</dd>
           <dt><kbd>←</kbd> / <kbd>→</kbd></dt>
