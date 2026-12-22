@@ -47,3 +47,58 @@ test('build exposes only allowlisted public values and rejects incomplete config
  const run=env=>spawnSync(process.execPath,[script],{env});assert.equal(run(env).status,0);const output=fs.readFileSync(path.join(dir,'dist/drive-config.js'),'utf8');assert.ok(output.includes(config.clientId));assert.ok(!output.includes('not-for-browser'));assert.notEqual(run({VOCAT_GOOGLE_CLIENT_ID:config.clientId}).status,0);assert.equal(run({}).status,0);
  }finally{fs.rmSync(dir,{recursive:true,force:true});}
 });
+
+
+test('word state selectors and form save mark changes dirty and forward all three states', async () => {
+ const s = setup();
+ vm.runInContext(`
+  const testWords = [
+   {id:'a', word:'alpha', meaning:'첫째', familiar:-1},
+   {id:'b', word:'beta', meaning:'둘째', familiar:0},
+   {id:'c', word:'gamma', meaning:'셋째', familiar:1}
+  ];
+  let lastSave;
+  model = {
+   words:()=>testWords,
+   setFamiliar(id, book, value) {
+    if (![-1, 0, 1].includes(value)) throw Error('invalid state');
+    testWords.find(word=>word.id===id).familiar=value;
+   },
+   save(value) { lastSave=value; }
+  };
+  render();
+ `, s.ctx);
+ const picker = index => s.els.rows.children[index].children[0].children[0];
+ assert.deepEqual([0, 1, 2].map(index => picker(index).value), ['-1', '0', '1']);
+ assert.deepEqual(picker(0).children.map(option => option.textContent), ['미암기', '미분류', '암기 완료']);
+ for (const state of [1, 0, -1]) {
+  const control = picker(0);
+  control.value = String(state);
+  await control.onchange();
+  assert.equal(vm.runInContext('testWords[0].familiar', s.ctx), state);
+  assert.equal(vm.runInContext('dirty', s.ctx), true);
+  assert.equal(picker(0).value, String(state));
+ }
+ const failedControl = picker(0);
+ failedControl.value = '2';
+ await failedControl.onchange();
+ assert.equal(failedControl.value, '-1');
+ assert.match(s.els.status.textContent, /invalid state/);
+ // Editing a word fills its existing state. A new word can select a state as well.
+ s.els.rows.children[2].children[2].children[0].onclick();
+ assert.equal(s.els.familiar.value, '1');
+ s.els.word.value = 'gamma';
+ s.els.meaning.value = '셋째';
+ s.els.familiar.value = '-1';
+ s.els.form.onsubmit({preventDefault(){}});
+ await new Promise(resolve => setImmediate(resolve));
+ assert.equal(vm.runInContext('lastSave.id', s.ctx), 'c');
+ assert.equal(vm.runInContext('lastSave.familiar', s.ctx), -1);
+ s.els.search.value = 'beta';
+ vm.runInContext('render()', s.ctx);
+ assert.equal(s.els.rows.children.length, 1);
+ const filtered = picker(0);
+ filtered.value = '1';
+ await filtered.onchange();
+ assert.equal(vm.runInContext('testWords[1].familiar', s.ctx), 1);
+});
