@@ -71,6 +71,8 @@ function controls() {
   $('export').disabled = busy || !model;
   $('legacy').disabled = busy || !model;
   $('exam-open').disabled = busy || !model;
+  $('slide-open').disabled = busy || !model;
+  slideControls();
   $('folder').disabled = busy || !signedIn();
   $('drive-open').disabled = busy || !signedIn() || !folder;
   $('upload').disabled = busy || !signedIn() || !source || source.email !== email || !dirty;
@@ -777,6 +779,106 @@ $('exam-dialog').addEventListener('close', () => {
   $('exam-open').focus();
 });
 
+/* Keyboard-driven word slides use the same database writes as the list editor. */
+let slideSession = null;
+function slideControls() {
+  const active = Boolean(slideSession && slideSession.index < slideSession.words.length);
+  for (const id of ['slide-unclassified', 'slide-unfamiliar', 'slide-familiar']) {
+    $(id).disabled = busy || !active;
+  }
+  $('slide-prev').disabled = busy || !slideSession || slideSession.index === 0;
+  $('slide-next').disabled = busy || !active;
+}
+function slideRender() {
+  if (!slideSession) return;
+  const { words, index } = slideSession;
+  const word = words[index];
+  $('slide-position').textContent = Math.min(index + 1, words.length) + ' / ' + words.length;
+  $('slide-progress').max = words.length;
+  $('slide-progress').value = index;
+  $('slide-card').hidden = !word;
+  $('slide-finish').hidden = Boolean(word);
+  $('slide-state').textContent = '';
+  if (word) {
+    $('slide-word').textContent = word.word || '단어 없음';
+    $('slide-meaning').textContent = word.meaning || '뜻 없음';
+    const state = FAMILIAR_OPTIONS.find((state) => state.value === word.familiar);
+    $('slide-state').textContent =
+      '현재 상태 · ' + (state ? state.label : '기존 상태 (' + word.familiar + ')');
+    for (const [id, value] of [
+      ['slide-unclassified', 0],
+      ['slide-unfamiliar', -1],
+      ['slide-familiar', 1],
+    ]) {
+      $(id).setAttribute('aria-pressed', String(word.familiar === value));
+    }
+  }
+  slideControls();
+}
+function slideFocus() {
+  if (!slideSession) return;
+  const finished = slideSession.index === slideSession.words.length;
+  $(finished ? 'slide-finish' : 'slide-card').focus();
+}
+function slideMove(step) {
+  if (busy || !slideSession) return false;
+  const next = slideSession.index + step;
+  if (next < 0 || next > slideSession.words.length) return false;
+  slideSession.index = next;
+  $('slide-feedback').textContent = '';
+  slideRender();
+  slideFocus();
+  return true;
+}
+function slideClassify(familiar) {
+  return run(async () => {
+    if (!slideSession) return;
+    const word = slideSession.words[slideSession.index];
+    if (!word) return;
+    try {
+      model.setFamiliar(word.id, slideSession.book, familiar);
+    } catch (error) {
+      $('slide-feedback').textContent = '저장 실패 · ' + error.message;
+      throw error;
+    }
+    word.familiar = familiar;
+    if (editing === word.id) $('familiar').value = String(familiar);
+    dirty = true;
+    const state = FAMILIAR_OPTIONS.find((state) => state.value === familiar);
+    $('slide-feedback').textContent = (word.word || '단어') + ' → ' + state.label;
+    slideSession.index++;
+    slideRender();
+  }).then(slideFocus);
+}
+$('slide-open').onclick = () => {
+  if (!model || busy) return;
+  const book = $('book').value;
+  const words = model.words(book).map((word) => ({ ...word }));
+  if (!words.length) {
+    tell('현재 단어장에 슬라이드로 볼 단어가 없습니다.');
+    return;
+  }
+  slideSession = { book, words, index: 0, returnFocus: document.activeElement };
+  $('slide-source').textContent = $('book').selectedOptions[0]?.textContent || '현재 단어장';
+  $('slide-feedback').textContent = '';
+  slideRender();
+  $('slide-dialog').showModal();
+  slideFocus();
+};
+$('slide-prev').onclick = () => slideMove(-1);
+$('slide-next').onclick = () => slideMove(1);
+$('slide-unclassified').onclick = () => slideClassify(0);
+$('slide-unfamiliar').onclick = () => slideClassify(-1);
+$('slide-familiar').onclick = () => slideClassify(1);
+$('slide-close').onclick = () => $('slide-dialog').close();
+$('slide-dialog').addEventListener('close', () => {
+  const returnFocus = slideSession?.returnFocus;
+  slideSession = null;
+  render();
+  if (returnFocus?.isConnected && !returnFocus.disabled) returnFocus.focus();
+  else $('slide-open').focus();
+});
+
 /* Keyboard-first workflows. Native Tab/Enter and browser shortcuts remain available. */
 const KEY_PREF = 'vocat-keyboard-shortcuts-v1';
 let shortcuts = true;
@@ -845,6 +947,35 @@ document.addEventListener('keydown', (event) => {
     }
     return;
   }
+  if ($('slide-dialog').open) {
+    if (event.ctrlKey || event.altKey || event.metaKey || busy) return;
+    if (key === 'Escape') {
+      event.preventDefault();
+      $('slide-dialog').close();
+      return;
+    }
+    if (
+      target?.isContentEditable ||
+      target?.closest?.('input,select,textarea,[role="textbox"],[contenteditable="true"]')
+    )
+      return;
+    // Use physical keys as well so the same shortcuts work with a Korean keyboard layout.
+    const classifyKeys = { q: 0, w: -1, e: 1, KeyQ: 0, KeyW: -1, KeyE: 1 };
+    const command = Object.hasOwn(classifyKeys, event.code) ? event.code : key.toLowerCase();
+    if (shortcuts && Object.hasOwn(classifyKeys, command)) {
+      event.preventDefault();
+      slideClassify(classifyKeys[command]);
+      return;
+    }
+    if (key === 'ArrowLeft' || key === 'ArrowRight') {
+      event.preventDefault();
+      slideMove(key === 'ArrowLeft' ? -1 : 1);
+    } else if ((key === 'Enter' || key === ' ') && !target?.closest?.('button')) {
+      event.preventDefault();
+      slideMove(1);
+    }
+    return;
+  }
   if (help.open || event.ctrlKey || event.altKey || event.metaKey) return;
   if (
     key === 'Escape' &&
@@ -887,6 +1018,7 @@ document.addEventListener('keydown', (event) => {
       return focusControl('word');
     },
     t: () => activate('exam-open'),
+    s: () => activate('slide-open'),
     o: () => activate('local-open'),
     g: () => activate('login'),
     f: () => activate('folder'),
@@ -900,8 +1032,11 @@ document.addEventListener('keydown', (event) => {
     },
   };
   if (
-    Object.prototype.hasOwnProperty.call(actions, key.toLowerCase()) &&
-    actions[key.toLowerCase()]()
+    Object.prototype.hasOwnProperty.call(
+      actions,
+      event.code === 'KeyS' ? 's' : key.toLowerCase()
+    ) &&
+    actions[event.code === 'KeyS' ? 's' : key.toLowerCase()]()
   )
     event.preventDefault();
 });
