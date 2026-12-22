@@ -864,6 +864,46 @@
           padding: 5px 6px;
         }
       }
+      .slide-dialog {
+        width: min(720px, calc(100% - 28px));
+      }
+      .slide-card {
+        padding: 36px 20px;
+        margin: 18px 0;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        text-align: center;
+        overflow-wrap: anywhere;
+      }
+      .slide-card h3 {
+        font-size: clamp(24px, 5vw, 38px);
+        line-height: 1.35;
+        margin: 0 0 18px;
+        white-space: pre-wrap;
+      }
+      .slide-card p {
+        font-size: 19px;
+        line-height: 1.7;
+        margin: 0;
+        white-space: pre-wrap;
+      }
+      .slide-classify {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .slide-classify button {
+        white-space: normal;
+      }
+      .slide-classify button[aria-pressed='true'] {
+        border-color: #202020;
+        background: #f0f0f0;
+      }
+      .slide-navigation {
+        display: flex;
+        justify-content: space-between;
+        gap: 12px;
+      }
     </style>
   </head>
   <body>
@@ -996,6 +1036,9 @@
           <div class="toolbar">
             <h2>단어 목록 <span class="count" id="count">0</span></h2>
             <div class="actions">
+              <button class="ghost" id="slide-open" type="button" aria-keyshortcuts="s" disabled>
+                단어 슬라이드 <kbd>S</kbd>
+              </button>
               <button class="ghost" id="exam-open" type="button" disabled>시험</button
               ><button class="ghost" id="legacy" disabled>이전 노트 가져오기</button
               ><button class="ghost" id="export" disabled>.db 다운로드</button>
@@ -1080,6 +1123,76 @@
         </section>
       </div>
     </dialog>
+    <dialog
+      class="exam-dialog slide-dialog"
+      id="slide-dialog"
+      aria-labelledby="slide-title"
+      aria-describedby="slide-instructions"
+    >
+      <div class="exam-shell">
+        <div class="exam-header">
+          <h2 id="slide-title">단어 슬라이드</h2>
+          <button type="button" class="ghost" id="slide-close">닫기 <kbd>Esc</kbd></button>
+        </div>
+        <p class="exam-source" id="slide-source"></p>
+        <div class="exam-progress-row">
+          <span id="slide-position"></span><span id="slide-state"></span>
+        </div>
+        <progress
+          id="slide-progress"
+          value="0"
+          max="1"
+          aria-label="단어 슬라이드 진행률"
+        ></progress>
+        <section class="slide-card" id="slide-card" tabindex="-1" aria-label="현재 단어">
+          <h3 id="slide-word"></h3>
+          <p id="slide-meaning"></p>
+        </section>
+        <section class="slide-card" id="slide-finish" tabindex="-1" hidden>
+          <h3>마지막 단어까지 확인했어요.</h3>
+          <p>이전으로 돌아가 다시 분류하거나 Esc로 닫으세요.</p>
+        </section>
+        <div class="slide-classify" role="group" aria-label="학습 상태 지정">
+          <button
+            class="ghost"
+            type="button"
+            id="slide-unclassified"
+            aria-keyshortcuts="q"
+            aria-pressed="false"
+          >
+            <kbd>Q</kbd> 미분류
+          </button>
+          <button
+            class="ghost"
+            type="button"
+            id="slide-unfamiliar"
+            aria-keyshortcuts="w"
+            aria-pressed="false"
+          >
+            <kbd>W</kbd> 미암기
+          </button>
+          <button
+            class="ghost"
+            type="button"
+            id="slide-familiar"
+            aria-keyshortcuts="e"
+            aria-pressed="false"
+          >
+            <kbd>E</kbd> 암기 완료
+          </button>
+        </div>
+        <p class="muted" id="slide-instructions">
+          Q / W / E로 분류하면 다음 단어로 이동합니다. ← / →로 이전·다음, Space 또는 Enter로 다음
+          단어를 볼 수 있습니다.
+        </p>
+        <div class="slide-navigation">
+          <button class="ghost" type="button" id="slide-prev">← 이전</button>
+          <button class="ghost" type="button" id="slide-next">다음 →</button>
+        </div>
+        <p id="slide-feedback" class="muted" role="status" aria-live="polite"></p>
+        <p class="muted">변경한 학습 상태는 닫은 뒤 DB 다운로드 또는 Drive 업로드로 저장하세요.</p>
+      </div>
+    </dialog>
     <dialog class="exam-dialog" id="keyboard-dialog" aria-labelledby="keyboard-title">
       <div class="exam-shell">
         <div class="exam-header">
@@ -1098,6 +1211,12 @@
           <dd>새 단어 입력</dd>
           <dt><kbd>T</kbd></dt>
           <dd>시험</dd>
+          <dt><kbd>S</kbd></dt>
+          <dd>단어 슬라이드 열기</dd>
+          <dt><kbd>Q</kbd> / <kbd>W</kbd> / <kbd>E</kbd></dt>
+          <dd>슬라이드에서 미분류 / 미암기 / 암기 완료로 지정하고 다음 단어로 이동</dd>
+          <dt><kbd>←</kbd> / <kbd>→</kbd></dt>
+          <dd>슬라이드 이전 / 다음 (Space·Enter로도 다음)</dd>
           <dt><kbd>O</kbd></dt>
           <dd>로컬 DB 열기</dd>
           <dt><kbd>G</kbd></dt>
@@ -1115,7 +1234,7 @@
           <dt><kbd>Ctrl</kbd> + <kbd>Enter</kbd></dt>
           <dd>시험 시작 / 문제 건너뛰기</dd>
           <dt><kbd>Esc</kbd></dt>
-          <dd>입력창에서 나오기 / 시험 또는 도움말 닫기</dd>
+          <dd>입력창에서 나오기 / 슬라이드·시험·도움말 닫기</dd>
         </dl>
         <label class="key-toggle"
           ><input type="checkbox" id="keyboard-shortcuts" checked />입력창 밖 한 글자 단축키
