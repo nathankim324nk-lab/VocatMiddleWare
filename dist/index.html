@@ -1047,6 +1047,15 @@
           <div class="toolbar">
             <h2>단어 목록 <span class="count" id="count">0</span></h2>
             <div class="actions">
+              <button
+                class="ghost"
+                id="reference-open"
+                type="button"
+                aria-keyshortcuts="r"
+                disabled
+              >
+                단어장 보기 <kbd>R</kbd>
+              </button>
               <button class="ghost" id="slide-open" type="button" aria-keyshortcuts="s" disabled>
                 단어 슬라이드 <kbd>S</kbd>
               </button>
@@ -1132,6 +1141,51 @@
             ><button type="button" class="primary" id="exam-retry">오답 다시 시험</button>
           </div>
         </section>
+      </div>
+    </dialog>
+    <dialog
+      class="exam-dialog slide-dialog"
+      id="reference-dialog"
+      aria-labelledby="reference-title"
+      aria-describedby="reference-instructions"
+    >
+      <div class="exam-shell">
+        <div class="exam-header">
+          <h2 id="reference-title">단어장 보기</h2>
+          <button class="ghost" type="button" id="reference-close">닫기 <kbd>Esc</kbd></button>
+        </div>
+        <p class="muted" id="reference-file-name"></p>
+        <button class="ghost" type="button" id="reference-pick">Picker로 다른 참고 DB 선택</button>
+        <label for="reference-day">참고 단어장 / Day</label
+        ><select id="reference-day" disabled></select>
+        <label for="reference-target">추가할 내 단어장</label
+        ><select id="reference-target" disabled></select>
+        <p class="muted" id="reference-instructions">
+          Q로 내 단어장에 미암기로 추가합니다. Enter로 다음 단어, ← / →로 이전·다음, O로 영어·뜻
+          가림을 전환하세요.
+        </p>
+        <p class="muted" id="reference-position"></p>
+        <section class="slide-card" id="reference-card" tabindex="-1" aria-label="참고 단어">
+          <h3 id="reference-word" hidden></h3>
+          <h3 class="slide-cover" id="reference-word-mask">영어 가림</h3>
+          <p id="reference-meaning"></p>
+          <p class="slide-cover" id="reference-meaning-mask" hidden>한글 뜻 가림</p>
+        </section>
+        <section class="slide-card" id="reference-finish" tabindex="-1" hidden></section>
+        <button class="primary" type="button" id="reference-add" aria-keyshortcuts="q">
+          Q · 내 단어장에 미암기로 추가
+        </button>
+        <p class="muted" id="reference-feedback" role="status" aria-live="polite"></p>
+        <button class="ghost" type="button" id="reference-mask" aria-keyshortcuts="o">
+          O · 영어 가림
+        </button>
+        <div class="slide-navigation">
+          <button class="ghost" type="button" id="reference-prev">← 이전</button
+          ><button class="ghost" type="button" id="reference-next">다음 · Enter →</button>
+        </div>
+        <p class="muted">
+          추가한 단어는 내 DB에 반영됩니다. 닫은 뒤 Drive 업로드 또는 DB 다운로드로 저장하세요.
+        </p>
       </div>
     </dialog>
     <dialog
@@ -1229,6 +1283,10 @@
           <dd>시험</dd>
           <dt><kbd>S</kbd></dt>
           <dd>단어 슬라이드 열기</dd>
+          <dt><kbd>R</kbd></dt>
+          <dd>참고 단어장 보기 (Google 로그인·내 DB 불러오기 후)</dd>
+          <dt><kbd>Q</kbd> (참고 단어장)</dt>
+          <dd>내 단어장에 미암기로 추가, Enter로 다음 단어</dd>
           <dt><kbd>O</kbd> (슬라이드)</dt>
           <dd>영어 가림 / 한글 뜻 가림 전환</dd>
           <dt><kbd>Q</kbd> / <kbd>W</kbd> / <kbd>E</kbd></dt>
