@@ -10,7 +10,7 @@ function setup({config={},saved={},user={email:'test@example.com',email_verified
   append(...n){this.children.push(...n);} replaceChildren(...n){this.children=n;} setAttribute(){} addEventListener(n,fn){this.listeners[n]=fn;}
   focus(){doc.activeElement=this;} click(){if(!this.disabled&&!this.hidden)this.onclick?.();} reset(){} showModal(){this.open=true;} close(){this.open=false;this.listeners.close?.();}
   querySelectorAll(){return this.children.flatMap(row=>row.children.at(-1)?.children?.slice(0,1)||[]);} querySelector(){return this;}
-  checkValidity(){return true;} closest(){return ['word','meaning','search','book','exam-answer'].includes(this.id)?this:null;}
+  checkValidity(){return true;} closest(){return ['word','meaning','search','book','exam-answer','familiar','reference-day','reference-target'].includes(this.id)?this:null;}
   matches(){return this.className==='icon';} get selectedOptions(){return this.children.filter(n=>n.value===this.value);}
  }
  const els=Object.fromEntries(ids.map(id=>[id,new El(id)]));doc.getElementById=id=>els[id];
@@ -265,4 +265,145 @@ test('mask shortcut respects input, modifiers, held keys and opt-out; button rem
  assert.equal(off.els['slide-word'].hidden, false);
  assert.equal(off.els['slide-meaning'].hidden, true);
  assert.equal(vm.runInContext('dirty', off.ctx), false);
+});
+
+
+function prepareReference(s) {
+ s.ctx.TextDecoder = TextDecoder;
+ vm.runInContext(`
+  let pickerCancelled = false;
+  let pickerSelection = 'reference-drive';
+  let invalidReference = false;
+  const pickerModes = [];
+  const referenceImports = [];
+  const referenceData = {
+   day1: [{id:'source-a',word:'alpha',meaning:'첫째',familiar:0},{id:'source-b',word:'beta',meaning:'둘째',familiar:1}],
+   day2: [{id:'source-c',word:'gamma',meaning:'셋째',familiar:0}]
+  };
+  const readonlyReference = {
+   books:()=>[{id:'day1',name:'DAY01'},{id:'day2',name:'DAY02'}],
+   words:book=>referenceData[book],
+   close(){}
+  };
+  const referenceTargetModel = {
+   books:()=>[{id:'one',name:'내 단어장'},{id:'two',name:'두 번째 단어장'}],
+   words:()=>[],
+   importWord(request) {
+    if(referenceImports.some(saved=>saved.id===request.id && saved.book===request.book)) return {added:false};
+    referenceImports.push(request);
+    return {added:true,id:'new-destination-id',familiar:-1};
+   }
+  };
+  model = referenceTargetModel;
+  source = {id:'main-drive',name:'my-words.db'};
+  dbName = 'my-words.db';
+  token = 'test-token';
+  expires = Date.now()+60000;
+  email = 'test@example.com';
+  picker = async mode => {
+   if($('reference-dialog').open) throw Error('Picker must be outside modal');
+   pickerModes.push(mode);
+   return pickerCancelled ? null : {id:pickerSelection};
+  };
+  meta = async id=>({id,name:'noraengi.db',version:'1',size:'32',trashed:false});
+  api = async()=>({arrayBuffer:async()=>{
+   const bytes=new Uint8Array(32);
+   const header=invalidReference?'invalid file':'SQLite format 3\\0';
+   for(let index=0;index<header.length;index++)bytes[index]=header.charCodeAt(index);
+   return bytes.buffer;
+  }});
+  VocatDB = class { constructor(){ return readonlyReference; } };
+  render();
+ `, s.ctx);
+}
+
+test('reference Picker opens a separate DB; Q imports without advancing; Enter skips; Day and destination are selectable', async () => {
+ const s=setup();
+ prepareReference(s);
+ s.els['keyboard-help'].focus();
+ assert.equal(s.key('r'),true);
+ await settleSlides();
+ assert.equal(s.els['reference-dialog'].open,true);
+ assert.equal(vm.runInContext('pickerModes[0]',s.ctx),'reference');
+ assert.equal(s.els['reference-day'].children.length,2);
+ assert.equal(s.els['reference-word'].textContent,'alpha');
+ assert.equal(vm.runInContext('model === referenceTargetModel',s.ctx),true);
+ assert.equal(vm.runInContext('source.id',s.ctx),'main-drive');
+ assert.equal(vm.runInContext('dbName',s.ctx),'my-words.db');
+ assert.equal(vm.runInContext('dirty',s.ctx),false);
+ assert.equal(s.key('q'),true);
+ await settleSlides();
+ assert.equal(vm.runInContext('referenceImports.length',s.ctx),1);
+ assert.equal(vm.runInContext('referenceImports[0].source === readonlyReference',s.ctx),true);
+ assert.equal(vm.runInContext('referenceImports[0].book',s.ctx),'one');
+ assert.equal(vm.runInContext('referenceSession.index',s.ctx),0);
+ assert.equal(s.els['reference-word'].textContent,'alpha');
+ assert.equal(vm.runInContext('dirty',s.ctx),true);
+ vm.runInContext('dirty=false',s.ctx);
+ s.key('q');
+ await settleSlides();
+ assert.equal(vm.runInContext('referenceImports.length',s.ctx),1);
+ assert.equal(vm.runInContext('dirty',s.ctx),false);
+ assert.match(s.els['reference-feedback'].textContent,/이미 있습니다/);
+ assert.equal(s.key('Enter'),true);
+ assert.equal(s.els['reference-word'].textContent,'beta');
+ assert.equal(vm.runInContext('referenceImports.length',s.ctx),1);
+ s.els['reference-day'].value='day2';
+ s.els['reference-day'].onchange();
+ assert.equal(s.els['reference-word'].textContent,'gamma');
+ s.els['reference-target'].value='two';
+ s.els['reference-target'].onchange();
+ s.key('ㅂ',s.els['reference-card'],{code:'KeyQ'});
+ await settleSlides();
+ assert.equal(vm.runInContext('referenceImports[1].book',s.ctx),'two');
+ assert.equal(vm.runInContext('referenceImports[1].sourceBook',s.ctx),'day2');
+ assert.equal(vm.runInContext('referenceData.day2[0].familiar',s.ctx),0);
+ s.key('Escape');
+ assert.equal(s.els['reference-dialog'].open,false);
+ assert.equal(s.doc.activeElement,s.els['keyboard-help']);
+});
+
+test('reference cancellation and invalid files preserve current DB; replacing reference uses Picker outside modal', async()=>{
+ const s=setup();
+ prepareReference(s);
+ vm.runInContext('pickerCancelled=true',s.ctx);
+ s.els['reference-open'].click();
+ await settleSlides();
+ assert.equal(s.els['reference-dialog'].open,undefined);
+ assert.equal(vm.runInContext('model === referenceTargetModel',s.ctx),true);
+ vm.runInContext('pickerCancelled=false;invalidReference=true',s.ctx);
+ s.els['reference-open'].click();
+ await settleSlides();
+ assert.match(s.els.status.textContent,/SQLite/);
+ assert.equal(vm.runInContext('referenceModel',s.ctx),null);
+ vm.runInContext("invalidReference=false;pickerSelection='main-drive'",s.ctx);
+ s.els['reference-open'].click();
+ await settleSlides();
+ assert.match(s.els.status.textContent,/다른 참고 DB/);
+ vm.runInContext("pickerSelection='reference-drive'",s.ctx);
+ s.els['reference-open'].click();
+ await settleSlides();
+ vm.runInContext('pickerCancelled=true',s.ctx);
+ await s.els['reference-pick'].onclick();
+ assert.equal(s.els['reference-dialog'].open,true);
+ assert.equal(s.els['reference-word'].textContent,'alpha');
+ assert.equal(vm.runInContext('source.id',s.ctx),'main-drive');
+});
+
+test('reference keys respect input, IME, modifiers and held keys; O toggles source cover only', async()=>{
+ const s=setup();
+ prepareReference(s);
+ s.els['reference-open'].click();
+ await settleSlides();
+ assert.equal(s.key('q',s.els['reference-target']),false);
+ for(const extra of [{isComposing:true},{repeat:true},{ctrlKey:true},{altKey:true},{metaKey:true}]) {
+  assert.equal(s.key('q',s.els['reference-card'],extra),false);
+ }
+ assert.equal(s.key('s',s.els['reference-card']),false);
+ assert.equal(s.els['slide-dialog'].open,undefined);
+ assert.equal(s.key('o',s.els['reference-card']),true);
+ assert.equal(s.els['reference-word'].hidden,false);
+ assert.equal(s.els['reference-meaning'].hidden,true);
+ assert.equal(vm.runInContext('dirty',s.ctx),false);
+ assert.equal(vm.runInContext('referenceImports.length',s.ctx),0);
 });
