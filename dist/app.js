@@ -11,17 +11,122 @@ function config(){return {clientId:$('client-id').value.trim(),apiKey:$('api-key
 try{const c=JSON.parse(localStorage.getItem(CONFIG)||'{}');for(const [id,key] of [['client-id','clientId'],['api-key','apiKey'],['app-id','appId'],['account','account']])$(id).value=c[key]||'';}catch{}
 if(managed){for(const [id,key] of [['client-id','clientId'],['api-key','apiKey'],['app-id','appId']]){const input=$(id);input.value=deployed[key];input.readOnly=true;}$('settings-note').textContent='배포 설정이 적용되었습니다. Google 로그인만 하세요. 특정 계정만 사용하려면 이메일을 저장하세요.';}
 function signedIn(){return !!token&&Date.now()<expires;}
-function controls(){for(const b of document.querySelectorAll('button'))b.disabled=busy;$('submit').disabled=busy||!model;$('book').disabled=busy||!model;$('export').disabled=busy||!model;$('legacy').disabled=busy||!model;$('exam-open').disabled=busy||!model;$('folder').disabled=busy||!signedIn();$('drive-open').disabled=busy||!signedIn()||!folder;$('upload').disabled=busy||!signedIn()||!source||source.email!==email||!dirty;$('logout').disabled=busy||!token;$('undo-delete').disabled=busy||!lastDeleted;$('badge').textContent=model?(dirty?'미저장 변경 있음':'DB 불러옴'):'DB를 불러오세요';}
+function controls(){for(const b of document.querySelectorAll('button'))b.disabled=busy;$('submit').disabled=busy||!model;$('book').disabled=busy||!model;$('familiar').disabled=busy||!model;for(const input of document.querySelectorAll('.familiar-control'))input.disabled=busy||!model;$('export').disabled=busy||!model;$('legacy').disabled=busy||!model;$('exam-open').disabled=busy||!model;$('folder').disabled=busy||!signedIn();$('drive-open').disabled=busy||!signedIn()||!folder;$('upload').disabled=busy||!signedIn()||!source||source.email!==email||!dirty;$('logout').disabled=busy||!token;$('undo-delete').disabled=busy||!lastDeleted;$('badge').textContent=model?(dirty?'미저장 변경 있음':'DB 불러옴'):'DB를 불러오세요';}
 async function run(fn){if(busy)return;busy=true;controls();try{await fn();}catch(e){tell(e.message||'작업에 실패했습니다.');}finally{busy=false;controls();}}
 function reset(){editing=null;$('form').reset();$('form-title').textContent='새 단어 기록';$('submit').textContent='＋ 단어 추가';$('cancel').hidden=true;}
 function cell(cls,text){const x=document.createElement('div');x.className=cls;x.textContent=text;return x;}
-function render(){const all=model?model.words($('book').value):[];const q=$('search').value.trim().toLocaleLowerCase();const list=all.filter(x=>(String(x.word||'')+' '+String(x.meaning||'')).toLocaleLowerCase().includes(q));$('count').textContent=all.length;$('summary').textContent=q?`${list.length}개 검색됨 / 전체 ${all.length}개`:`총 ${all.length}개 단어`;$('rows').replaceChildren();if(!list.length){const e=cell('empty','');e.append(cell('empty-symbol','Aa'));const t=document.createElement('strong');t.textContent=!model?'voCat DB를 불러오세요':q?'일치하는 단어가 없어요':'첫 단어를 기록해 보세요';e.append(t);$('rows').append(e);}for(const item of list){const row=cell('row','');row.append(cell('word',item.word||''),cell('meaning',item.meaning||''));const a=cell('row-actions','');const b=document.createElement('button');b.className='icon';b.textContent='수정';b.disabled=busy;b.setAttribute('aria-label',(item.word||'단어')+' 수정');b.onclick=()=>{if(busy)return;editing=item.id;$('word').value=item.word||'';$('meaning').value=item.meaning||'';$('form-title').textContent='단어 수정';$('submit').textContent='변경 저장';$('cancel').hidden=false;$('word').focus();};const del=document.createElement('button');del.className='icon danger';del.textContent='삭제';del.disabled=busy;del.setAttribute('aria-label',(item.word||'단어')+' 삭제');del.onclick=()=>run(async()=>{if(!confirm('“'+(item.word||'단어')+'”을 삭제할까요? Drive 반영은 업로드 후 이루어집니다.'))return;const book=$('book').value;model.setDeleted(item.id,book,true);lastDeleted={id:item.id,book};$('undo-delete').hidden=false;if(editing===item.id)reset();dirty=true;render();tell('단어를 삭제했습니다. 실수했다면 삭제 취소를 누르세요. Drive 반영은 업로드가 필요합니다.');});a.append(b,del);row.append(a);$('rows').append(row);}controls();}
+const FAMILIAR_OPTIONS = [
+ { value: -1, label: '미암기' },
+ { value: 0, label: '미분류' },
+ { value: 1, label: '암기 완료' }
+];
+function statePicker(item) {
+ const select = document.createElement('select');
+ select.className = 'familiar-control';
+ select.dataset.wordId = item.id;
+ select.setAttribute('aria-label', (item.word || '단어') + ' 학습 상태');
+ for (const state of FAMILIAR_OPTIONS) {
+  const option = document.createElement('option');
+  option.value = String(state.value);
+  option.textContent = state.label;
+  select.append(option);
+ }
+ const current = String(item.familiar ?? 0);
+ if (!FAMILIAR_OPTIONS.some(state => String(state.value) === current)) {
+  const option = document.createElement('option');
+  option.value = current;
+  option.textContent = '기존 상태 (' + current + ')';
+  option.disabled = true;
+  select.append(option);
+ }
+ select.value = current;
+ select.onchange = () => run(async () => {
+  try {
+   const familiar = Number(select.value);
+   model.setFamiliar(item.id, $('book').value, familiar);
+   if (editing === item.id) $('familiar').value = String(familiar);
+   dirty = true;
+   const state = FAMILIAR_OPTIONS.find(state => state.value === familiar);
+   tell('학습 상태를 ' + state.label + '(으)로 변경했습니다. 다운로드 또는 Drive 업로드로 저장하세요.');
+  } catch (error) {
+   select.value = String(item.familiar ?? 0);
+   throw error;
+  }
+  render();
+ }).then(() => {
+  // Rendering replaces the control. Restore focus after controls are enabled.
+  const control = Array.from($('rows').querySelectorAll('.familiar-control')).find(input => input.dataset.wordId === item.id);
+  control?.focus();
+ });
+ return select;
+}
+function render() {
+ const all = model ? model.words($('book').value) : [];
+ const query = $('search').value.trim().toLocaleLowerCase();
+ const list = all.filter(item => (String(item.word || '') + ' ' + String(item.meaning || '')).toLocaleLowerCase().includes(query));
+ $('count').textContent = all.length;
+ $('summary').textContent = query ? `${list.length}개 검색됨 / 전체 ${all.length}개` : `총 ${all.length}개 단어`;
+ $('rows').replaceChildren();
+ if (!list.length) {
+  const empty = cell('empty', '');
+  empty.append(cell('empty-symbol', 'Aa'));
+  const title = document.createElement('strong');
+  title.textContent = !model ? 'voCat DB를 불러오세요' : query ? '일치하는 단어가 없어요' : '첫 단어를 기록해 보세요';
+  empty.append(title);
+  $('rows').append(empty);
+ }
+ for (const item of list) {
+  const row = cell('row', '');
+  const word = cell('word', item.word || '');
+  word.append(statePicker(item));
+  row.append(word, cell('meaning', item.meaning || ''));
+  const actions = cell('row-actions', '');
+  const edit = document.createElement('button');
+  edit.className = 'icon';
+  edit.textContent = '수정';
+  edit.disabled = busy;
+  edit.setAttribute('aria-label', (item.word || '단어') + ' 수정');
+  edit.onclick = () => {
+   if (busy) return;
+   editing = item.id;
+   $('word').value = item.word || '';
+   $('meaning').value = item.meaning || '';
+   const state = String(item.familiar ?? 0);
+   // A legacy unknown value remains stored unless a known state is selected.
+   $('familiar').value = FAMILIAR_OPTIONS.some(option => String(option.value) === state) ? state : '';
+   $('form-title').textContent = '단어 수정';
+   $('submit').textContent = '변경 저장';
+   $('cancel').hidden = false;
+   $('word').focus();
+  };
+  const remove = document.createElement('button');
+  remove.className = 'icon danger';
+  remove.textContent = '삭제';
+  remove.disabled = busy;
+  remove.setAttribute('aria-label', (item.word || '단어') + ' 삭제');
+  remove.onclick = () => run(async () => {
+   if (!confirm('“' + (item.word || '단어') + '”을 삭제할까요? Drive 반영은 업로드 후 이루어집니다.')) return;
+   const book = $('book').value;
+   model.setDeleted(item.id, book, true);
+   lastDeleted = { id: item.id, book };
+   $('undo-delete').hidden = false;
+   if (editing === item.id) reset();
+   dirty = true;
+   render();
+   tell('단어를 삭제했습니다. 실수했다면 삭제 취소를 누르세요. Drive 반영은 업로드가 필요합니다.');
+  });
+  actions.append(edit, remove);
+  row.append(actions);
+  $('rows').append(row);
+ }
+ controls();
+}
 function replaceAllowed(){return !dirty||confirm('현재 편집 내용이 사라집니다. 먼저 .db를 다운로드했나요? 새 DB로 바꿀까요?');}
 async function loadDB(bytes,name,driveSource){if(bytes.length>30*1024*1024)throw Error('이 버전은 30MB 이하 DB를 지원합니다.');if(new TextDecoder().decode(bytes.slice(0,16))!=='SQLite format 3\0')throw Error('SQLite DB 파일이 아닙니다.');const SQL=await sqlReady;const next=new VocatDB(SQL,bytes);const books=next.books();if(!books.length){next.close();throw Error('사용 가능한 단어장이 없습니다. voCat에서 단어장을 먼저 만들어 주세요.');}if(model)model.close();model=next;lastDeleted=null;$('undo-delete').hidden=true;dbName=name;source=driveSource;dirty=false;reset();$('book').replaceChildren();for(const b of books){const o=document.createElement('option');o.value=b.id;o.textContent=b.name||'이름 없는 단어장';$('book').append(o);}$('db-info').textContent=(source?'Drive: ':'로컬: ')+name;render();tell('DB를 불러왔습니다. 단어장을 선택하고 편집하세요.');}
 $('save-settings').onclick=()=>run(async()=>{const c=config();if(token)throw Error('연결을 해제한 다음 설정을 변경하세요.');if(!c.clientId.endsWith('.apps.googleusercontent.com')||!c.apiKey||!/^\d+$/.test(c.appId)||!$('account').checkValidity()||(!managed&&!c.account))throw Error('Client ID, API Key, 프로젝트 번호, 이메일을 모두 입력하세요.');localStorage.setItem(CONFIG,JSON.stringify(managed?{account:c.account}:c));tell('설정을 저장했습니다. Google 로그인 버튼을 누르세요.');});
 $('local-open').onclick=()=>{if(replaceAllowed())$('file').click();};$('file').onchange=e=>{const f=e.target.files[0];if(f)run(async()=>{if(f.size>30*1024*1024)throw Error('30MB 이하 DB를 선택하세요.');await loadDB(new Uint8Array(await f.arrayBuffer()),f.name,null);});e.target.value='';};
 $('book').onchange=()=>{reset();render();};$('search').oninput=render;$('cancel').onclick=()=>{reset();tell('수정을 취소했습니다.');};
-$('form').onsubmit=e=>{e.preventDefault();run(async()=>{if(!model)throw Error('먼저 DB를 불러오세요.');const was=editing;model.save({id:editing,book:$('book').value,word:$('word').value,meaning:$('meaning').value});dirty=true;reset();render();$('word').focus();tell(was?'변경했습니다. 다운로드 또는 Drive 업로드로 저장하세요.':'단어를 추가했습니다. 다운로드 또는 Drive 업로드로 저장하세요.');});};
+$('form').onsubmit=e=>{e.preventDefault();run(async()=>{if(!model)throw Error('먼저 DB를 불러오세요.');const was=editing;model.save({id:editing,book:$('book').value,word:$('word').value,meaning:$('meaning').value,familiar:$('familiar').value===''?undefined:Number($('familiar').value)});dirty=true;reset();render();$('word').focus();tell(was?'변경했습니다. 다운로드 또는 Drive 업로드로 저장하세요.':'단어를 추가했습니다. 다운로드 또는 Drive 업로드로 저장하세요.');});};
 $('undo-delete').onclick=()=>run(async()=>{if(!lastDeleted)return;model.setDeleted(lastDeleted.id,lastDeleted.book,false);lastDeleted=null;$('undo-delete').hidden=true;dirty=true;render();tell('마지막으로 삭제한 단어를 복구했습니다.');});
 function download(bytes,name){const url=URL.createObjectURL(new Blob([bytes],{type:'application/vnd.sqlite3'}));const a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),2000);}
 $('export').onclick=()=>run(async()=>{download(model.export(),dbName.replace(/\.db$/i,'')+'-edited.db');tell('수정한 DB 다운로드를 요청했습니다. Drive에는 아직 업로드하지 않았습니다.');});
@@ -139,3 +244,4 @@ document.addEventListener('keydown',event=>{
 });
 
 render();
+
