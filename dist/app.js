@@ -781,6 +781,7 @@ $('exam-dialog').addEventListener('close', () => {
 
 /* Keyboard-driven word slides use the same database writes as the list editor. */
 let slideSession = null;
+let slideMask = 'word';
 function slideControls() {
   const active = Boolean(slideSession && slideSession.index < slideSession.words.length);
   for (const id of ['slide-unclassified', 'slide-unfamiliar', 'slide-familiar']) {
@@ -788,6 +789,23 @@ function slideControls() {
   }
   $('slide-prev').disabled = busy || !slideSession || slideSession.index === 0;
   $('slide-next').disabled = busy || !active;
+  $('slide-mask').disabled = busy || !active;
+}
+function slideApplyMask() {
+  const hideWord = slideMask === 'word';
+  $('slide-word').hidden = hideWord;
+  $('slide-word-mask').hidden = !hideWord;
+  $('slide-meaning').hidden = !hideWord;
+  $('slide-meaning-mask').hidden = hideWord;
+  const label = hideWord ? '영어 가림' : '한글 뜻 가림';
+  $('slide-mask').textContent = 'O · ' + label;
+  $('slide-mask').setAttribute('aria-label', label + '. 가림 언어 전환');
+}
+function slideToggleMask() {
+  if (busy || !slideSession || slideSession.index >= slideSession.words.length) return false;
+  slideMask = slideMask === 'word' ? 'meaning' : 'word';
+  slideApplyMask();
+  return true;
 }
 function slideRender() {
   if (!slideSession) return;
@@ -802,6 +820,7 @@ function slideRender() {
   if (word) {
     $('slide-word').textContent = word.word || '단어 없음';
     $('slide-meaning').textContent = word.meaning || '뜻 없음';
+    slideApplyMask();
     const state = FAMILIAR_OPTIONS.find((state) => state.value === word.familiar);
     $('slide-state').textContent =
       '현재 상태 · ' + (state ? state.label : '기존 상태 (' + word.familiar + ')');
@@ -865,6 +884,7 @@ $('slide-open').onclick = () => {
   $('slide-dialog').showModal();
   slideFocus();
 };
+$('slide-mask').onclick = slideToggleMask;
 $('slide-prev').onclick = () => slideMove(-1);
 $('slide-next').onclick = () => slideMove(1);
 $('slide-unclassified').onclick = () => slideClassify(0);
@@ -959,6 +979,11 @@ document.addEventListener('keydown', (event) => {
       target?.closest?.('input,select,textarea,[role="textbox"],[contenteditable="true"]')
     )
       return;
+    if (shortcuts && (key.toLowerCase() === 'o' || event.code === 'KeyO')) {
+      event.preventDefault();
+      slideToggleMask();
+      return;
+    }
     // Use physical keys as well so the same shortcuts work with a Korean keyboard layout.
     const classifyKeys = { q: 0, w: -1, e: 1, KeyQ: 0, KeyW: -1, KeyE: 1 };
     const command = Object.hasOwn(classifyKeys, event.code) ? event.code : key.toLowerCase();
