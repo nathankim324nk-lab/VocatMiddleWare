@@ -102,3 +102,117 @@ test('word state selectors and form save mark changes dirty and forward all thre
  await filtered.onchange();
  assert.equal(vm.runInContext('testWords[1].familiar', s.ctx), 1);
 });
+
+
+function loadSlides(s, { fail = false } = {}) {
+ vm.runInContext(`
+  const slideTestWords = [
+   {id:'a', word:'alpha', meaning:'첫째', familiar:-1},
+   {id:'b', word:'beta', meaning:'둘째', familiar:0},
+   {id:'c', word:'gamma', meaning:'셋째', familiar:1}
+  ];
+  const slideWrites = [];
+  model = {
+   words: () => slideTestWords,
+   setFamiliar(id, book, value) {
+    ${fail ? "throw Error('state update failed');" : ''}
+    slideWrites.push({id, book, value});
+    slideTestWords.find(word => word.id === id).familiar = value;
+   }
+  };
+  render();
+ `, s.ctx);
+}
+const settleSlides = () => new Promise(resolve => setImmediate(resolve));
+
+test('S opens slides; Q W E persist the requested states and advance; arrows revisit; Escape restores focus', async () => {
+ const s = setup();
+ loadSlides(s);
+ s.els['keyboard-help'].focus();
+ assert.equal(s.key('s'), true);
+ assert.equal(s.els['slide-dialog'].open, true);
+ assert.equal(s.els['slide-word'].textContent, 'alpha');
+ assert.equal(s.doc.activeElement, s.els['slide-card']);
+ assert.equal(s.els['slide-prev'].disabled, true);
+ for (const [key, word, state] of [['q', 'alpha', 0], ['w', 'beta', -1], ['e', 'gamma', 1]]) {
+  assert.equal(s.els['slide-word'].textContent, word);
+  assert.equal(s.key(key), true);
+  await settleSlides();
+  assert.equal(vm.runInContext('slideWrites.at(-1).value', s.ctx), state);
+  assert.equal(vm.runInContext('slideWrites.at(-1).book', s.ctx), 'one');
+ }
+ assert.equal(s.els['slide-finish'].hidden, false);
+ assert.equal(s.els['slide-next'].disabled, true);
+ assert.equal(s.els['slide-unclassified'].disabled, true);
+ assert.equal(vm.runInContext('dirty', s.ctx), true);
+ assert.equal(s.key('ArrowLeft'), true);
+ assert.equal(s.els['slide-word'].textContent, 'gamma');
+ assert.equal(s.els['slide-next'].disabled, false);
+ assert.equal(s.key('Escape'), true);
+ assert.equal(s.els['slide-dialog'].open, false);
+ assert.equal(s.doc.activeElement, s.els['keyboard-help']);
+ assert.equal(vm.runInContext('slideSession', s.ctx), null);
+});
+
+test('slide navigation can skip without changing state and physical keys work with Korean input layout', async () => {
+ const s = setup();
+ loadSlides(s);
+ assert.equal(s.key('ㄴ', s.els['keyboard-help'], {code: 'KeyS'}), true);
+ assert.equal(s.key('ArrowLeft'), true);
+ assert.equal(s.els['slide-word'].textContent, 'alpha');
+ assert.equal(s.key(' '), true);
+ assert.equal(s.els['slide-word'].textContent, 'beta');
+ assert.equal(vm.runInContext('dirty', s.ctx), false);
+ assert.equal(s.key('ArrowLeft'), true);
+ assert.equal(s.key('ㅂ', s.els['slide-card'], {code: 'KeyQ'}), true);
+ await settleSlides();
+ assert.equal(vm.runInContext('slideTestWords[0].familiar', s.ctx), 0);
+ assert.equal(s.key('Enter'), true);
+ assert.equal(s.els['slide-word'].textContent, 'gamma');
+ assert.equal(vm.runInContext('slideWrites.length', s.ctx), 1);
+});
+
+test('slide shortcuts protect text entry, modifiers, IME, held keys, opt-out and other dialogs', async () => {
+ const s = setup();
+ loadSlides(s);
+ assert.equal(s.key('s', s.els.word), false);
+ assert.equal(s.els['slide-dialog'].open, undefined);
+ assert.equal(s.key('s', s.els['keyboard-help'], {ctrlKey: true}), false);
+ assert.equal(s.key('s', s.els['keyboard-help'], {isComposing: true}), false);
+ assert.equal(s.key('s', s.els['keyboard-help']), true);
+ for (const extra of [{ctrlKey: true}, {altKey: true}, {metaKey: true}, {isComposing: true}, {repeat: true}]) {
+  assert.equal(s.key('q', s.els['slide-card'], extra), false);
+ }
+ assert.equal(s.key('q', s.els.word), false);
+ assert.equal(s.key('t', s.els['slide-card']), false);
+ assert.equal(s.els['exam-dialog'].open, undefined);
+ await settleSlides();
+ assert.equal(vm.runInContext('slideWrites.length', s.ctx), 0);
+ s.key('Escape', s.els['slide-card']);
+ const off = setup({pref:'off'});
+ loadSlides(off);
+ assert.equal(off.key('s'), false);
+ off.els['slide-open'].click();
+ assert.equal(off.els['slide-dialog'].open, true);
+ assert.equal(off.key('q', off.els['slide-card']), false);
+ assert.equal(off.key('ArrowRight', off.els['slide-card']), true);
+ assert.equal(off.els['slide-word'].textContent, 'beta');
+});
+
+test('slide write failures preserve position and dirty flag; empty books do not open a slide', async () => {
+ const s = setup();
+ loadSlides(s, {fail:true});
+ s.key('s', s.els['keyboard-help']);
+ s.key('q');
+ await settleSlides();
+ assert.equal(s.els['slide-word'].textContent, 'alpha');
+ assert.equal(vm.runInContext('slideSession.index', s.ctx), 0);
+ assert.equal(vm.runInContext('dirty', s.ctx), false);
+ assert.match(s.els['slide-feedback'].textContent, /state update failed/);
+ assert.equal(s.els['slide-unclassified'].disabled, false);
+ const empty = setup();
+ vm.runInContext('model={words:()=>[]};render()', empty.ctx);
+ empty.key('s', empty.els['keyboard-help']);
+ assert.equal(empty.els['slide-dialog'].open, undefined);
+ assert.match(empty.els.status.textContent, /단어가 없습니다/);
+});
