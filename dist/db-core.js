@@ -115,7 +115,7 @@
         [counts.total, counts.familiar, counts.unfamiliar, now, book]
       );
     }
-    save({ id, book, word, meaning, familiar }) {
+    save({ id, book, word, meaning, familiar, description }) {
       word = word.trim();
       meaning = meaning.trim();
       if (!word || !meaning || word.length > 200 || meaning.length > 2000) {
@@ -124,6 +124,8 @@
       if (!this.books().some((x) => x.id === book)) throw Error('단어장을 선택하세요.');
       // Existing callers that only edit text keep the stored learning state.
       if (familiar !== undefined) this.validateFamiliar(familiar);
+      if (description !== undefined && typeof description !== 'string')
+        throw Error('단어 메모 형식이 올바르지 않습니다.');
       const now = new Date().toISOString().replace('T', ' ');
       this.db.run('BEGIN');
       try {
@@ -153,6 +155,13 @@
             [id, book, word, meaning, familiar ?? 0, now, now, now]
           );
         }
+        if (description !== undefined) {
+          this.db.run('UPDATE Corpus SET desc = ? WHERE id = ? AND vocabularyId = ?', [
+            description,
+            id,
+            book,
+          ]);
+        }
         this.updateBookStats(book, now);
         this.db.run('COMMIT');
         return id;
@@ -160,6 +169,40 @@
         this.db.run('ROLLBACK');
         throw error;
       }
+    }
+    importWord({ source, sourceBook, id, book }) {
+      if (source === this) throw Error('참고 DB를 별도로 열어주세요.');
+      if (!this.books().some((candidate) => candidate.id === book))
+        throw Error('추가할 내 단어장을 선택하세요.');
+      const entry = source.rows(
+        'SELECT * FROM Corpus WHERE id = ? AND vocabularyId = ? AND COALESCE(isDeleted, 0) = 0',
+        [id, sourceBook]
+      )[0];
+      if (!entry || typeof entry.word !== 'string' || typeof entry.meaning !== 'string') {
+        throw Error('가져올 단어와 뜻을 확인할 수 없습니다.');
+      }
+      const normalize = (value) =>
+        String(value ?? '')
+          .normalize('NFKC')
+          .trim()
+          .replace(/\s+/g, ' ')
+          .toLowerCase();
+      const word = entry.word.trim();
+      const meaning = entry.meaning.trim();
+      const existing = this.words(book).find(
+        (candidate) =>
+          normalize(candidate.word) === normalize(word) &&
+          normalize(candidate.meaning) === normalize(meaning)
+      );
+      if (existing) return { added: false, id: existing.id, familiar: existing.familiar };
+      const inserted = this.save({
+        book,
+        word,
+        meaning,
+        familiar: -1,
+        description: typeof entry.desc === 'string' ? entry.desc : undefined,
+      });
+      return { added: true, id: inserted, familiar: -1 };
     }
     setFamiliar(id, book, familiar) {
       this.validateFamiliar(familiar);
