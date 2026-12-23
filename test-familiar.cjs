@@ -21,11 +21,11 @@ async function fixture() {
   CREATE TABLE QuizDetail(id TEXT PRIMARY KEY, corpusId TEXT, isCorrect INTEGER);
   INSERT INTO Vocabulary VALUES('book', 'Test', 3, 1, 1, 0, 'old');
   INSERT INTO Vocabulary VALUES('other', 'Other', 1, 1, 0, 0, 'old');
-  INSERT INTO Corpus VALUES('a', 'book', 'alpha', '첫째', -1, 0, 'schedule', 'old', 'created', '발음', '예문');
-  INSERT INTO Corpus VALUES('b', 'book', 'beta', '둘째', 0, 0, 'schedule', 'old', 'created', NULL, NULL);
-  INSERT INTO Corpus VALUES('c', 'book', 'gamma', '셋째', 1, 0, 'schedule', 'old', 'created', NULL, NULL);
-  INSERT INTO Corpus VALUES('deleted', 'book', 'gone', '삭제', 1, 1, 'schedule', 'old', 'created', NULL, NULL);
-  INSERT INTO Corpus VALUES('other-word', 'other', 'other', '다른 단어장', 1, 0, 'schedule', 'old', 'created', NULL, NULL);
+  INSERT INTO Corpus VALUES('a', 'book', 'alpha', '첫째', -1, 0, 'schedule', 'old', '2000-01-01 00:00:00.000Z', '발음', '예문');
+  INSERT INTO Corpus VALUES('b', 'book', 'beta', '둘째', 0, 0, 'schedule', 'old', '2000-01-01 00:00:00.000Z', NULL, NULL);
+  INSERT INTO Corpus VALUES('c', 'book', 'gamma', '셋째', 1, 0, 'schedule', 'old', '2000-01-01 00:00:00.000Z', NULL, NULL);
+  INSERT INTO Corpus VALUES('deleted', 'book', 'gone', '삭제', 1, 1, 'schedule', 'old', '2000-01-01 00:00:00.000Z', NULL, NULL);
+  INSERT INTO Corpus VALUES('other-word', 'other', 'other', '다른 단어장', 1, 0, 'schedule', 'old', '2000-01-01 00:00:00.000Z', NULL, NULL);
   INSERT INTO QuizDetail VALUES('quiz', 'a', 1);
  `);
  const bytes = db.export();
@@ -165,4 +165,108 @@ test('reference imports validate both books and roll back on statistics or note 
   assert.throws(()=>target.importWord({source,sourceBook:'book',id:'a',book:'other'}));
   assert.deepEqual(target.rows('SELECT * FROM Corpus ORDER BY id'),before);
  } finally { source.close(); target.close(); }
+});
+
+async function duplicateFixture() {
+ const result = await fixture();
+ const { editor } = result;
+ editor.db.run('ALTER TABLE Corpus ADD COLUMN desc TEXT');
+ editor.db.run("UPDATE Corpus SET desc = '기존 메모' WHERE id = 'a'");
+ editor.save({ book: 'book', word: ' ALPHA ', meaning: '첫째', familiar: 1, description: '새 메모' });
+ const duplicate = editor.words('book').find(entry => entry.id !== 'a' && entry.word === 'ALPHA');
+ editor.db.run('UPDATE Corpus SET pronunciation = ?, exampleSentence = ? WHERE id = ?', ['다른 발음', '다른 예문', duplicate.id]);
+ editor.db.run('INSERT INTO QuizDetail VALUES(?, ?, ?)', ['duplicate-quiz', duplicate.id, 0]);
+ return { ...result, duplicate };
+}
+test('duplicate merge normalizes text, merges notes and states, preserves IDs/history/unknown data and exports', async () => {
+ const { editor, SQL, duplicate } = await duplicateFixture();
+ try {
+  editor.db.run('ALTER TABLE Corpus ADD COLUMN customData TEXT');
+  editor.db.run("UPDATE Corpus SET customData = 'custom-' || id");
+  const before = editor.rows('SELECT * FROM Corpus ORDER BY id');
+  const quizzes = editor.rows('SELECT * FROM QuizDetail ORDER BY id');
+  const preview = editor.duplicateGroups('book');
+  assert.equal(preview.length, 1);
+  assert.equal(preview[0].familiar, -1);
+  const receipt = editor.mergeDuplicates('book', preview);
+  assert.equal(receipt.removed, 1);
+  assert.equal(editor.words('book').length, 3);
+  const keep = editor.rows("SELECT * FROM Corpus WHERE id = 'a'")[0];
+  assert.equal(keep.familiar, -1);
+  assert.equal(keep.desc, '기존 메모\n새 메모');
+  assert.equal(keep.exampleSentence, '예문\n다른 예문');
+  assert.equal(keep.pronunciation, '발음\n다른 발음');
+  assert.equal(keep.scheduledAt, 'schedule');
+  assert.equal(keep.customData, 'custom-a');
+  assert.equal(editor.rows('SELECT isDeleted FROM Corpus WHERE id = ?', [duplicate.id])[0].isDeleted, 1);
+  assert.deepEqual(editor.rows('SELECT * FROM QuizDetail ORDER BY id'), quizzes);
+  assert.deepEqual(stats(editor), { total: 3, nFamiliar: 1, nUnfamiliar: 1 });
+  const reopened = new VocatDB(SQL, editor.export());
+  try {
+   assert.equal(reopened.duplicateGroups('book').length, 0);
+   assert.deepEqual(reopened.rows('SELECT * FROM Corpus ORDER BY id'), editor.rows('SELECT * FROM Corpus ORDER BY id'));
+   reopened.undoDuplicateMerge(receipt);
+   assert.deepEqual(reopened.rows('SELECT * FROM Corpus ORDER BY id'), before);
+   assert.equal(reopened.duplicateGroups('book').length, 1);
+   assert.deepEqual(stats(reopened), { total: 4, nFamiliar: 2, nUnfamiliar: 1 });
+  } finally { reopened.close(); }
+ } finally { editor.close(); }
+});
+test('merge respects book boundaries, different meanings, deleted or incomplete words and state precedence', async () => {
+ const { editor } = await fixture();
+ try {
+  editor.save({ book: 'book', word: 'alpha', meaning: '다른 뜻', familiar: 1 });
+  editor.save({ book: 'other', word: 'alpha', meaning: '첫째', familiar: 1 });
+  editor.db.run("UPDATE Corpus SET word = 'alpha', meaning = '첫째' WHERE id = 'deleted'");
+  editor.db.run("UPDATE Corpus SET word = ' ' WHERE id = 'b'");
+  assert.equal(editor.duplicateGroups('book').length, 0);
+  assert.throws(() => editor.duplicateGroups('missing'));
+  assert.throws(() => editor.mergeDuplicates('book', []), /없습니다/);
+  editor.save({ book: 'book', word: 'ＧＡＭＭＡ', meaning: '셋째', familiar: 1 });
+  let groups = editor.duplicateGroups('book');
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].familiar, 1);
+  editor.save({ book: 'book', word: 'gamma', meaning: '셋째', familiar: 0 });
+  groups = editor.duplicateGroups('book');
+  assert.equal(groups[0].familiar, 0);
+  const other = editor.rows("SELECT * FROM Corpus WHERE vocabularyId = 'other'");
+  editor.mergeDuplicates('book', groups);
+  assert.deepEqual(editor.rows("SELECT * FROM Corpus WHERE vocabularyId = 'other'"), other);
+  assert.equal(editor.words('book').find(entry => entry.word === 'gamma').familiar, 0);
+ } finally { editor.close(); }
+});
+test('stale previews and undo after later edits fail without losing later changes', async () => {
+ const { editor } = await duplicateFixture();
+ try {
+  const preview = editor.duplicateGroups('book');
+  editor.setFamiliar('a', 'book', 0);
+  const changed = editor.rows('SELECT * FROM Corpus');
+  assert.throws(() => editor.mergeDuplicates('book', preview), /변경/);
+  assert.deepEqual(editor.rows('SELECT * FROM Corpus'), changed);
+  const receipt = editor.mergeDuplicates('book', editor.duplicateGroups('book'));
+  editor.save({ id: 'a', book: 'book', word: 'alpha', meaning: '나중에 수정', familiar: 1 });
+  const later = editor.rows('SELECT * FROM Corpus');
+  assert.throws(() => editor.undoDuplicateMerge(receipt), /이후에 수정/);
+  assert.deepEqual(editor.rows('SELECT * FROM Corpus'), later);
+ } finally { editor.close(); }
+});
+test('merge and undo both roll back every affected row when updating statistics fails', async () => {
+ const { editor } = await duplicateFixture();
+ try {
+  const before = editor.rows('SELECT * FROM Corpus ORDER BY id');
+  const beforeStats = stats(editor);
+  const original = editor.updateBookStats;
+  editor.updateBookStats = () => { throw Error('forced failure'); };
+  assert.throws(() => editor.mergeDuplicates('book', editor.duplicateGroups('book')), /forced/);
+  assert.deepEqual(editor.rows('SELECT * FROM Corpus ORDER BY id'), before);
+  assert.deepEqual(stats(editor), beforeStats);
+  editor.updateBookStats = original;
+  const receipt = editor.mergeDuplicates('book', editor.duplicateGroups('book'));
+  const merged = editor.rows('SELECT * FROM Corpus ORDER BY id');
+  const mergedStats = stats(editor);
+  editor.updateBookStats = () => { throw Error('forced undo failure'); };
+  assert.throws(() => editor.undoDuplicateMerge(receipt), /forced/);
+  assert.deepEqual(editor.rows('SELECT * FROM Corpus ORDER BY id'), merged);
+  assert.deepEqual(stats(editor), mergedStats);
+ } finally { editor.close(); }
 });
