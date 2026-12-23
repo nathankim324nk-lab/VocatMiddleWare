@@ -407,3 +407,57 @@ test('reference keys respect input, IME, modifiers and held keys; O toggles sour
  assert.equal(vm.runInContext('dirty',s.ctx),false);
  assert.equal(vm.runInContext('referenceImports.length',s.ctx),0);
 });
+
+test('M previews current book duplicates without writes; apply marks dirty and undo restores', async () => {
+ const s = setup();
+ vm.runInContext(`
+  let mergeCalls = 0, undoCalls = 0;
+  const candidates = [{ entries: [{ id:'a', word:'alpha', meaning:'첫째' }, { id:'b', word:'Alpha', meaning:'첫째' }], familiar:-1 }];
+  model = {
+   words:()=>[],
+   duplicateGroups(book) { if (book !== 'one') throw Error('wrong book'); return candidates; },
+   mergeDuplicates(book, groups) {
+    if (book !== 'one' || groups !== candidates) throw Error('wrong preview');
+    mergeCalls++; return { book, removed:1 };
+   },
+   undoDuplicateMerge(receipt) { if(receipt.book!=='one') throw Error('wrong receipt'); undoCalls++; }
+  }; controls();
+ `, s.ctx);
+ s.els['merge-open'].focus();
+ assert.equal(s.key('m'), true);
+ await settleSlides();
+ assert.equal(s.els['merge-dialog'].open, true);
+ assert.equal(vm.runInContext('mergeCalls', s.ctx), 0);
+ assert.equal(vm.runInContext('dirty', s.ctx), false);
+ assert.match(s.els['merge-summary'].textContent, /1개 중복/);
+ assert.match(s.els['merge-preview'].children[0].children[2].textContent, /미암기/);
+ assert.equal(s.key('q'), false);
+ s.els['merge-apply'].click(); await settleSlides();
+ assert.equal(s.els['merge-dialog'].open, false);
+ assert.equal(vm.runInContext('mergeCalls', s.ctx), 1);
+ assert.equal(vm.runInContext('dirty', s.ctx), true);
+ assert.equal(s.els['merge-undo'].hidden, false);
+ assert.equal(s.doc.activeElement, s.els['merge-open']);
+ s.els['merge-undo'].click(); await settleSlides();
+ assert.equal(vm.runInContext('undoCalls', s.ctx), 1);
+ assert.equal(s.els['merge-undo'].hidden, true);
+});
+test('merge dialog empty/cancel/failure paths do not write and shortcut protects input and composition', async () => {
+ const s = setup();
+ vm.runInContext(`model={words:()=>[],duplicateGroups:()=>[]};controls()`, s.ctx);
+ assert.equal(s.key('m', s.els.word), false);
+ assert.equal(s.key('m', s.els['merge-open'], { isComposing:true }), false);
+ s.els['merge-open'].click(); await settleSlides();
+ assert.equal(s.els['merge-apply'].disabled, true);
+ assert.equal(s.key('Escape'), true);
+ assert.equal(vm.runInContext('dirty', s.ctx), false);
+ vm.runInContext(`model.duplicateGroups=()=>[{entries:[{word:'alpha',meaning:'뜻'},{word:'Alpha',meaning:'뜻'}],familiar:0}];model.mergeDuplicates=()=>{throw Error('forced merge failure')}`, s.ctx);
+ s.els['merge-open'].click(); await settleSlides();
+ s.els['merge-apply'].click(); await settleSlides();
+ assert.equal(s.els['merge-dialog'].open, true);
+ assert.match(s.els['merge-feedback'].textContent, /forced/);
+ assert.equal(vm.runInContext('dirty', s.ctx), false);
+ assert.equal(vm.runInContext('mergeReceipt', s.ctx), null);
+ s.els['merge-close'].click();
+ assert.equal(s.els['merge-dialog'].open, false);
+});
