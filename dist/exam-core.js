@@ -33,9 +33,20 @@
     return result;
   }
   class Session {
-    constructor(rows, mode = 'all', rng = Math.random) {
+    constructor(rows, mode = 'all', rng = Math.random, contextRows = rows) {
+      // Count by English spelling across the selected book, before familiarity filtering.
+      const occurrences = new Map();
+      for (const row of eligible(contextRows)) {
+        const word = normalize(row.word);
+        occurrences.set(word, (occurrences.get(word) || 0) + 1);
+      }
       this.questions = shuffled(
-        select(rows, mode).map((row) => ({ ...row })),
+        select(rows, mode).map((row) => {
+          const word = normalize(row.word);
+          const hint =
+            occurrences.get(word) > 1 ? (word.match(/[a-z]/g) || []).slice(0, 2).join('') : '';
+          return { ...row, hint };
+        }),
         rng
       );
       this.index = 0;
