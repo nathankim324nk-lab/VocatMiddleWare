@@ -40,3 +40,32 @@ test('SQL quiz read uses selected book and excludes deleted words',()=>{
  model.rows=(sql,params)=>{assert.match(sql,/SELECT id,word,meaning,familiar FROM Corpus/);assert.match(sql,/vocabularyId=\?/);assert.match(sql,/COALESCE\(isDeleted,0\)=0/);assert.deepEqual(params,['book-one']);return rows.slice(0,3);};
  assert.equal(model.quizWords('book-one').length,3);
 });
+
+
+test('duplicate English words get two-letter hints even with different meanings or filtered states', () => {
+ const source = [
+  {id:'a', word:' Conduct ', meaning:'수행하다', familiar:-1},
+  {id:'b', word:'ＣＯＮＤＵＣＴ', meaning:'행동', familiar:1},
+  {id:'c', word:'personnel', meaning:'직원', familiar:-1},
+  {id:'d', word:'staff', meaning:'직원', familiar:0},
+  {id:'e', word:'personnel', meaning:' ', familiar:1},
+ ];
+ const before = JSON.stringify(source);
+ const session = new Session(source, '-1', () => .999);
+ assert.equal(session.current.hint, 'co');
+ assert.equal(session.answer('co').correct, false);
+ session.next();
+ assert.equal(session.current.hint, '');
+ assert.equal(JSON.stringify(source), before);
+ const retry = new Session([session.wrong[0].question], 'all', () => .999, source);
+ assert.equal(retry.current.hint, 'co');
+ assert.equal(retry.answer('conduct').correct, true);
+});
+test('hints expose only up to two alphabet letters, not punctuation or the rest of the answer', () => {
+ for (const [word, hint] of [["'re-enter",'re'],['look after','lo'],['A','a'],['123','']]) {
+  const source = [{word,meaning:'뜻',familiar:0},{word,meaning:'다른 뜻',familiar:1}];
+  const session = new Session(source, 'all', () => .999);
+  assert.equal(session.current.hint, hint);
+  assert.equal(session.questions[1].hint, hint);
+ }
+});
