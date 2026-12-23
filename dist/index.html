@@ -1059,6 +1059,10 @@
               <button class="ghost" id="slide-open" type="button" aria-keyshortcuts="s" disabled>
                 단어 슬라이드 <kbd>S</kbd>
               </button>
+              <button class="ghost" id="merge-open" type="button" aria-keyshortcuts="m" disabled>
+                중복 병합 <kbd>M</kbd>
+              </button>
+              <button class="ghost" id="merge-undo" type="button" hidden disabled>병합 취소</button>
               <button class="ghost" id="exam-open" type="button" disabled>시험</button
               ><button class="ghost" id="legacy" disabled>이전 노트 가져오기</button
               ><button class="ghost" id="export" disabled>.db 다운로드</button>
@@ -1084,6 +1088,31 @@
       </footer>
       <input id="file" type="file" accept=".db,.sqlite,.sqlite3" hidden />
     </main>
+    <dialog class="exam-dialog" id="merge-dialog" aria-labelledby="merge-title">
+      <div class="exam-shell">
+        <div class="exam-header">
+          <h2 id="merge-title">중복 단어 병합</h2>
+          <button class="ghost" id="merge-close" type="button">닫기 Esc</button>
+        </div>
+        <p id="merge-summary" role="status"></p>
+        <p class="muted">
+          현재 선택한 단어장에서 단어와 뜻이 모두 같은 항목만 병합합니다. 대소문자·공백 차이는
+          무시하며, 뜻이 다르면 그대로 둡니다. 검색 필터와 관계없이 이 단어장 전체를 검사합니다.
+        </p>
+        <p class="muted">
+          학습 상태는 미암기 → 미분류 → 암기 완료 순으로 남깁니다. 서로 다른 메모·예문·발음은
+          줄바꿈으로 합칩니다. 가장 오래된 항목의 ID와 복습 일정을 유지합니다. 나머지는 삭제 표시만
+          하며 원본 항목과 퀴즈 기록은 DB 내부에 보존합니다.
+        </p>
+        <div id="merge-preview" class="list"></div>
+        <p id="merge-feedback" role="status"></p>
+        <button class="primary" id="merge-apply" type="button" disabled>미리본 중복 병합</button>
+        <p class="muted">
+          병합 후 ‘병합 취소’로 되돌릴 수 있습니다. 페이지를 닫으면 취소 정보는 사라집니다. Drive
+          반영은 업로드 후 이루어집니다.
+        </p>
+      </div>
+    </dialog>
     <dialog class="exam-dialog" id="exam-dialog" aria-labelledby="exam-title">
       <div class="exam-shell">
         <div class="exam-header">
@@ -1301,6 +1330,8 @@
           <dd>Drive 폴더 / DB 선택</dd>
           <dt><kbd>X</kbd></dt>
           <dd>DB 다운로드</dd>
+          <dt>M</dt>
+          <dd>현재 단어장 중복 병합 미리보기</dd>
           <dt><kbd>H</kbd></dt>
           <dd>Drive 설정</dd>
           <dt><kbd>↑</kbd> <kbd>↓</kbd></dt>
