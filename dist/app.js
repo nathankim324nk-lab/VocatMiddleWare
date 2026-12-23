@@ -72,6 +72,9 @@ function controls() {
   $('legacy').disabled = busy || !model;
   $('exam-open').disabled = busy || !model;
   $('slide-open').disabled = busy || !model;
+  $('merge-open').disabled = busy || !model;
+  $('merge-undo').disabled = busy || !mergeReceipt;
+  $('merge-apply').disabled = busy || !mergePreview?.groups.length;
   $('reference-open').disabled = busy || !model || !signedIn();
   referenceControls();
   slideControls();
@@ -257,6 +260,9 @@ async function loadDB(bytes, name, driveSource) {
   }
   if (model) model.close();
   model = next;
+  mergeReceipt = null;
+  mergePreview = null;
+  $('merge-undo').hidden = true;
   lastDeleted = null;
   $('undo-delete').hidden = true;
   dbName = name;
@@ -906,6 +912,85 @@ $('slide-dialog').addEventListener('close', () => {
 });
 
 /* A second DB supplies reference words. Only explicit imports write to the main DB. */
+// Duplicate changes stay in the personal DB; reference DBs are read-only.
+let mergePreview = null;
+let mergeReceipt = null;
+let mergeReturn = null;
+$('merge-open').onclick = () =>
+  run(async () => {
+    if (!model) return;
+    const book = $('book').value;
+    const groups = model.duplicateGroups(book);
+    mergePreview = { book, groups };
+    mergeReturn = document.activeElement;
+    const removed = groups.reduce((count, group) => count + group.entries.length - 1, 0);
+    const name = $('book').selectedOptions[0]?.textContent || '현재 단어장';
+    $('merge-summary').textContent =
+      name + ' · ' + groups.length + '개 중복 묶음 · ' + removed + '개 정리';
+    $('merge-feedback').textContent = groups.length ? '' : '병합할 중복 단어가 없습니다.';
+    $('merge-preview').replaceChildren();
+    for (const group of groups) {
+      const item = document.createElement('div');
+      item.className = 'word-row';
+      const entry = group.entries[0];
+      item.append(
+        cell('word', entry.word),
+        cell('meaning', entry.meaning),
+        cell(
+          'muted',
+          group.entries.length +
+            '개 → 1개 · ' +
+            FAMILIAR_OPTIONS.find((option) => option.value === group.familiar).label
+        )
+      );
+      $('merge-preview').append(item);
+    }
+    $('merge-dialog').showModal();
+    $('merge-close').focus();
+  });
+$('merge-close').onclick = () => $('merge-dialog').close();
+$('merge-dialog').addEventListener('close', () => {
+  mergePreview = null;
+  controls();
+  if (mergeReturn?.isConnected) mergeReturn.focus();
+});
+$('merge-apply').onclick = () =>
+  run(async () => {
+    if (!model || !mergePreview?.groups.length) return;
+    try {
+      const receipt = model.mergeDuplicates(mergePreview.book, mergePreview.groups);
+      mergeReceipt = receipt;
+      $('merge-undo').hidden = false;
+      // A previous single-delete undo must not resurrect an item consumed by a merge.
+      lastDeleted = null;
+      $('undo-delete').hidden = true;
+      editing = null;
+      reset();
+      dirty = true;
+      $('merge-dialog').close();
+      render();
+      tell(
+        '중복 ' +
+          receipt.removed +
+          '개를 병합했습니다. 병합 취소로 되돌릴 수 있습니다. Drive 업로드 또는 DB 다운로드로 저장하세요.'
+      );
+    } catch (error) {
+      $('merge-feedback').textContent = error.message;
+      throw error;
+    }
+  });
+$('merge-undo').onclick = () =>
+  run(async () => {
+    if (!model || !mergeReceipt) return;
+    model.undoDuplicateMerge(mergeReceipt);
+    mergeReceipt = null;
+    $('merge-undo').hidden = true;
+    dirty = true;
+    reset();
+    render();
+    tell('마지막 병합을 취소했습니다. Drive 업로드 또는 DB 다운로드로 저장하세요.');
+  });
+
 let referenceModel = null;
 let referenceSession = null;
 let referenceReturn = null;
@@ -1160,6 +1245,13 @@ document.addEventListener('keydown', (event) => {
     }
     return;
   }
+  if ($('merge-dialog').open) {
+    if (key === 'Escape' && !busy) {
+      event.preventDefault();
+      $('merge-dialog').close();
+    }
+    return;
+  }
   if ($('reference-dialog').open) {
     if (event.ctrlKey || event.altKey || event.metaKey || busy) return;
     if (key === 'Escape') {
@@ -1265,6 +1357,7 @@ document.addEventListener('keydown', (event) => {
     t: () => activate('exam-open'),
     s: () => activate('slide-open'),
     r: () => activate('reference-open'),
+    m: () => activate('merge-open'),
     o: () => activate('local-open'),
     g: () => activate('login'),
     f: () => activate('folder'),
