@@ -672,7 +672,7 @@ function examSetup() {
   examScreen('setup');
 }
 function examBegin(rows, mode) {
-  examSession = new VocatExam.Session(rows, mode);
+  examSession = new VocatExam.Session(rows, mode, Math.random, examRows);
   if (!examSession.questions.length) {
     examSetup();
     return;
@@ -691,6 +691,8 @@ function examQuestion() {
   $('exam-progress').max = examSession.questions.length;
   $('exam-progress').value = examSession.index;
   $('exam-meaning').textContent = q.meaning;
+  $('exam-hint').hidden = !q.hint;
+  $('exam-hint').textContent = q.hint ? '영어 중복 단어 힌트: ' + q.hint + '…' : '';
   const input = $('exam-answer');
   input.value = '';
   input.disabled = false;
