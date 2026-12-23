@@ -204,6 +204,123 @@
       });
       return { added: true, id: inserted, familiar: -1 };
     }
+    duplicateGroups(book) {
+      if (!this.books().some((candidate) => candidate.id === book))
+        throw Error('단어장을 선택하세요.');
+      const normalize = (value) =>
+        String(value ?? '')
+          .normalize('NFKC')
+          .trim()
+          .replace(/\s+/g, ' ')
+          .toLowerCase();
+      const groups = new Map();
+      for (const entry of this.rows(
+        'SELECT * FROM Corpus WHERE vocabularyId = ? AND COALESCE(isDeleted, 0) = 0 ORDER BY createdAt, id',
+        [book]
+      )) {
+        if (!normalize(entry.word) || !normalize(entry.meaning)) continue;
+        const key = JSON.stringify([normalize(entry.word), normalize(entry.meaning)]);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(entry);
+      }
+      return [...groups.values()]
+        .filter((entries) => entries.length > 1)
+        .map((entries) => {
+          for (const entry of entries) this.validateFamiliar(entry.familiar);
+          const familiar = entries.some((entry) => entry.familiar === -1)
+            ? -1
+            : entries.some((entry) => entry.familiar === 0)
+              ? 0
+              : 1;
+          return { entries, familiar };
+        });
+    }
+    mergeDuplicates(book, preview) {
+      const groups = this.duplicateGroups(book);
+      if (JSON.stringify(groups) !== JSON.stringify(preview))
+        throw Error('병합 대상이 변경됐습니다. 미리보기를 다시 열어주세요.');
+      if (!groups.length) throw Error('병합할 중복 단어가 없습니다.');
+      const columns = this.rows('PRAGMA table_info(Corpus)').map((column) => column.name);
+      const notes = ['desc', 'exampleSentence', 'pronunciation'].filter((name) =>
+        columns.includes(name)
+      );
+      const fields = ['familiar', 'isDeleted', 'updatedAt', ...notes];
+      const before = groups.flatMap((group) => group.entries);
+      const now = new Date().toISOString().replace('T', ' ');
+      this.db.run('BEGIN');
+      try {
+        for (const group of groups) {
+          const [keep, ...duplicates] = group.entries;
+          const values = notes.map((name) => {
+            const distinct = [
+              ...new Set(
+                group.entries
+                  .map((entry) => entry[name])
+                  .filter((value) => typeof value === 'string' && value.trim())
+              ),
+            ];
+            return distinct.length ? distinct.join('\n') : keep[name];
+          });
+          this.db.run(
+            'UPDATE Corpus SET familiar = ?, updatedAt = ?' +
+              notes.map((name) => ', "' + name + '" = ?').join('') +
+              ' WHERE id = ? AND vocabularyId = ?',
+            [group.familiar, now, ...values, keep.id, book]
+          );
+          for (const entry of duplicates) {
+            this.db.run(
+              'UPDATE Corpus SET isDeleted = 1, updatedAt = ? WHERE id = ? AND vocabularyId = ?',
+              [now, entry.id, book]
+            );
+          }
+        }
+        this.updateBookStats(book, now);
+        const after = before.map(
+          (entry) => this.rows('SELECT * FROM Corpus WHERE id = ?', [entry.id])[0]
+        );
+        this.db.run('COMMIT');
+        return { book, before, after, fields, removed: before.length - groups.length };
+      } catch (error) {
+        this.db.run('ROLLBACK');
+        throw error;
+      }
+    }
+    undoDuplicateMerge(receipt) {
+      const { book, before, after, fields } = receipt;
+      if (!this.books().some((candidate) => candidate.id === book))
+        throw Error('병합했던 단어장을 찾지 못했습니다.');
+      const current = after.map(
+        (entry) => this.rows('SELECT * FROM Corpus WHERE id = ?', [entry.id])[0]
+      );
+      if (JSON.stringify(current) !== JSON.stringify(after))
+        throw Error('병합한 단어가 이후에 수정되어 취소할 수 없습니다.');
+      const allowed = [
+        'familiar',
+        'isDeleted',
+        'updatedAt',
+        'desc',
+        'exampleSentence',
+        'pronunciation',
+      ];
+      if (!fields.every((field) => allowed.includes(field)))
+        throw Error('병합 취소 정보가 올바르지 않습니다.');
+      this.db.run('BEGIN');
+      try {
+        for (const entry of before) {
+          this.db.run(
+            'UPDATE Corpus SET ' +
+              fields.map((name) => '"' + name + '" = ?').join(', ') +
+              ' WHERE id = ? AND vocabularyId = ?',
+            [...fields.map((name) => entry[name]), entry.id, book]
+          );
+        }
+        this.updateBookStats(book, new Date().toISOString().replace('T', ' '));
+        this.db.run('COMMIT');
+      } catch (error) {
+        this.db.run('ROLLBACK');
+        throw error;
+      }
+    }
     setFamiliar(id, book, familiar) {
       this.validateFamiliar(familiar);
       if (!this.books().some((x) => x.id === book)) throw Error('단어장을 선택하세요.');
