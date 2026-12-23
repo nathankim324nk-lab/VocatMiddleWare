@@ -461,3 +461,32 @@ test('merge dialog empty/cancel/failure paths do not write and shortcut protects
  s.els['merge-close'].click();
  assert.equal(s.els['merge-dialog'].open, false);
 });
+
+test('exam displays and clears duplicate English hint across questions, filtering and wrong-only retry', () => {
+ const s = setup();
+ vm.runInContext(`
+  examRows=[
+   {id:'a',word:'conduct',meaning:'수행하다',familiar:-1},
+   {id:'b',word:'Conduct',meaning:'행동',familiar:1},
+   {id:'c',word:'alpha',meaning:'첫째',familiar:-1}
+  ];
+  Math.random=()=>0.999;
+  examBegin(examRows,'-1');
+ `, s.ctx);
+ assert.equal(s.els['exam-hint'].hidden, false);
+ assert.equal(s.els['exam-hint'].textContent, '영어 중복 단어 힌트: co…');
+ assert.equal(s.els['exam-answer'].value, '');
+ s.els['exam-answer'].value='co';
+ s.els['exam-form'].onsubmit({preventDefault(){}});
+ assert.match(s.els['exam-feedback'].textContent, /오답/);
+ s.els['exam-next'].click();
+ assert.equal(s.els['exam-hint'].hidden, true);
+ assert.equal(s.els['exam-hint'].textContent, '');
+ s.els['exam-answer'].value='alpha';
+ s.els['exam-form'].onsubmit({preventDefault(){}});
+ s.els['exam-next'].click();
+ s.els['exam-retry'].click();
+ assert.equal(s.els['exam-hint'].hidden, false);
+ assert.match(s.els['exam-hint'].textContent, /co…/);
+ assert.equal(vm.runInContext('dirty', s.ctx), false);
+});
